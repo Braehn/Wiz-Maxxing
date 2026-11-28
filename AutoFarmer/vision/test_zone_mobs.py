@@ -114,7 +114,7 @@ class WalkerSide(unittest.TestCase):
 
     def test_navread(self):
         nr = func(self.vis, "NavRead")
-        self.assertIn('NavRead(timeoutMs := 150, withPath := false, withRoute := false, avoidMobs := false, goalLine := "", freshMobs := false)', nr)
+        self.assertIn('NavRead(timeoutMs := 150, withPath := false, withRoute := false, avoidMobs := false, goalLine := "", freshMobs := false, againAsk := false)', nr)
         self.assertIn('(freshMobs ? "&freshmobs=1" : "")', nr)
         self.assertIn('noplace: "", noplaceheld: "", mobscan: ""})', nr)
         self.assertRegex(nr, r'else if \(V1At\(f, 1\) = "mobscan" && withRoute && avoidMobs\)\n\t+nav\.mobscan := NavNum\(V1At\(f, 2\)\)')

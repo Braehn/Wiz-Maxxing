@@ -144,6 +144,23 @@ Requests (all GET, answers are plain text lines, "ERR <why>" on a problem):
                                                                      can't go round - duels=1 -: the seconds waited for
                                                                      it, where; empty none. An older helper's line
                                                                      stops at 13)
+                                                    |off|side       (17: how far the wizard is now (game units) from
+                                                                     the route the walker was given last - its answer
+                                                                     of the last 5 s, drawn straightened as on the map;
+                                                                     "" not known. 18: L / R - which side of the line
+                                                                     from the wizard to the aim this route bends to
+                                                                     within ~400 along it (R: clockwise seen from above,
+                                                                     +x right, +y up - WalkNavHeading's + before
+                                                                     WkNavSign); "" straight. An older helper's line
+                                                                     stops at 16)
+                                             &mode=<m> (with route=1): what the walker's doing - route, arrow,
+                                             straight (the last stretch walked straight), mobwait, escape, unstuck,
+                                             own, blind; "" not walking - for the map and walk_steps.log (an older
+                                             helper ignores it). Each route=1 ask's answer is kept for the map (its
+                                             route, aim, mode) and written on a line of vision\walk_steps.log (time|x|
+                                             y|yaw degrees|mode|aim x|aim y|left|off|side|zone|ask|escape|mob - 2 MB,
+                                             then moved to walk_steps.previous.log, one kept; by its own thread; ask
+                                             fresh with &fresh=1: the walker's place read again right before a turn)
                                              &avoid=1[&mobr=300][&shape=2][&cone=60][&goal=<the quest's goal line>] (with
                                              route=1): the route kept out of what each of the zone's mobs (navmem,
                                              read-only) sees, mobr far: shape 1 a circle all round, 2 a semi-circle in
@@ -168,7 +185,8 @@ Requests (all GET, answers are plain text lines, "ERR <why>" on a problem):
                                              seller, a puzzle's guards): ok|1, zone|, pos|, route|x|y|left (all mobs kept
                                              away from with avoid=1 - but those within spare of the spot: the camp
                                              walked to, to fight it; duels=1 with it: other players' battles too, kept
-                                             off where there's room - no wait)
+                                             off where there's room - no wait). Kept for the map as the walker's own
+                                             walk (mode own, or the ask's mode=) and on walk_steps.log, as /nav's
   /blockers                               -> the doors, gates and collision walls of the wizard's zone, nearest first -
                                              what holds the walker at a blocked way (a dungeon's gate the zone's
                                              triggers open after two kills):
@@ -423,9 +441,15 @@ Requests (all GET, answers are plain text lines, "ERR <why>" on a problem):
                                              units across its shorter side (+X right, +Y up): the walkable floor, obstacles
                                              and the faint nav graph (the zone's .wad, decoded once per zone - see
                                              vision\navgeo.py - and drawn in tiles that are kept), then, drawn each time,
-                                             the game's path, the route planned round the walls (green, with the point
-                                             it steers at), the wizard as an arrow showing its facing, the arrow's target
-                                             (a ring) and the goal (a diamond; a door with the number of zone changes when
+                                             where the wizard walked lately (a faint white trail, the last 90 s), the
+                                             game's quest path (blue, named so in the key), the route round the walls
+                                             (green, with the point it steers at ringed: the one the walker was last
+                                             given - its age once over 3 s - and while it hasn't given one for 5 s one
+                                             the map plans itself,
+                                             straightened as walked), a key naming those lines and what the walker's
+                                             doing (route, waiting for <mob>, escaping <mob>, getting unstuck,
+                                             following the arrow, own walk), the wizard as an arrow showing its
+                                             facing, the arrow's target (a ring) and the goal (a diamond; a door with the number of zone changes when
                                              it's in another zone; on the edge, pointing, when off the picture), the mobs
                                              (red dots, faint rings while the walker keeps away from them; the quest's
                                              amber; the nearest named). No zone
@@ -2139,6 +2163,7 @@ MAP_DUEL = (186, 120, 255)          # another player's battle kept out of (duela
 MAP_HEAT = (255, 150, 40)           # the ways walked well before (the route memory's heat - routemem)...
 MAP_HEAT_A = 0.5                    # ...at full heat this much over the map (less and less with less)
 MAP_WALL = (240, 82, 82)            # a line of mobs' gaps closed (a wall)
+MAP_TRAIL_A = 90                    # where the wizard walked lately (walk_trail): its faint white line's alpha
 OV_FLOOR_A, OV_WATER_A, OV_RIM_A = 120, 110, 170   # the overlay map's (clear) floor, water and rim alpha
 OV_UNIT_DIV = 170   # its markers and names one size bigger than the dashboard's /240
 OV_TILES_KEPT = 36  # its RGBA tiles kept (256 KB each) - or one picture's, if more (render_navmap)
@@ -4118,17 +4143,21 @@ def zone_volumes(zone, game_dir=''):
     return out
 
 
-def navto_lines(target, game_dir, avoid=False, mob_near=None, cone=None, spare=0.0, duels=False):
+def navto_lines(target, game_dir, avoid=False, mob_near=None, cone=None, spare=0.0, duels=False, keep=None):
     """/navto's answer: where the wizard is (the game's memory, read-only) and the route to target - a spot of the
     bot's own - planned by router_to along the zone's nav graph; avoid: kept mob_near away from every mob - but those
     within spare of target (a puzzle's guard camp walked to, to fight it: its mobs aren't routed round); duels (with
-    avoid): out of other players' battles too (duels_now - kept off where there's room; /navto doesn't wait)"""
+    avoid): out of other players' battles too (duels_now - kept off where there's room; /navto doesn't wait). keep: a
+    dict given the reading, the planner's answer and off ('r', 'res', 'off' - walk_note's: the map's own walk)"""
     nm = nav_reader()
     r, why = nm.read(path=False, wait=3.0)
     if r is None:
         return ['ERR ' + why]
     if r['pos'] is None or r['yaw'] is None or not r['zone']:
         return ['ERR the game\'s memory can\'t say where the wizard is']
+    walk_saw(r)
+    if keep is not None:
+        keep.update(r=r, res=None, off=walk_off(r, walk_ref('navto', r['zone']), 'navto'))
     lines = ['ok|1', 'zone|' + r['zone'], 'pos|' + '|'.join(f'{c:.2f}' for c in r['pos']) + f"|{r['yaw']:.4f}"]
     try:
         p = router_to(nm.game_dir or game_dir)
@@ -4157,6 +4186,8 @@ def navto_lines(target, game_dir, avoid=False, mob_near=None, cone=None, spare=0
     except Exception as e:  # noqa: BLE001 - no route: the bot steers straight at the spot
         log(f'/navto: {e!r}')
         res = {'why': f'the planner failed ({e!r})'}
+    if keep is not None:
+        keep['res'] = res
     if res.get('aim') is None:
         return lines + ['route|||', 'routewhy|' + (res.get('why') or '?')]
     # (escape|<mob>: the aim leads out of that mob's ring or sight - the bot doesn't stand and turn in it; an older bot skips it)
@@ -4440,13 +4471,286 @@ def my_speed():
         return None
 
 
-def route_lines(r, game_dir, avoid=None, mob_near=None, cone=None, arc_r=0.0, duels=None, wall_wait=False):
+# ---------------------------------------------------------------- what the walker is doing (the map, walk_steps.log)
+# The map drew a route it planned again by itself every second, not the one the walker was given, and nothing logged
+# where the wizard was against it (2026-11-28). Now the walker's own last answer is kept - where he was, his mode (the
+# ask's mode=), the aim and the route he was given - with a trail of where the /nav and /navto asks read him: the map
+# draws those, and each walker's step goes on a line of walk_steps.log (off: how far he was from the route he'd been
+# given - the number "how far off the line" is)
+WALK_LOCK = threading.Lock()
+WALK_LAST = {}              # the walker's last route answer: {'at', 'src' ('nav' / 'navto'), 'zone', 'pos' (x, y), 'yaw',
+                            # 'mode', 'aim', 'route' (<= WALK_ROUTE_PTS), 'drawn' (it straightened), 'left', 'off', 'side',
+                            # 'mob' (the mob waited for), 'escape' (the one got out of)} - {} none yet
+WALK_TRAIL = collections.deque(maxlen=4000)   # (t, zone, x, y): the wizard where the /nav and /navto asks read him
+WALK_TRAIL_S = 90.0         # ...the last this long (s)...
+WALK_TRAIL_STEP = 15.0      # ...a reading kept when this far from the last kept, or WALK_TRAIL_DT s after it
+WALK_TRAIL_DT = 1.0
+WALK_FRESH = 5.0            # the walker's answer this recent (s): the map draws it - else plans its own (map_route)
+WALK_OLD = 3.0              # ...its age written by it once older than this (s)
+WALK_OFF_AGE = 5.0          # off: the wizard measured against a route the walker was given only while that's this recent (s)
+WALK_OFF_LAG = 1.5          # ...the newest given at least this long before (s) - the last ask's route begins where he
+                            # stood then, a step back: against it off could be no more than that step, whatever he'd
+                            # drifted from his course over the asks before (2026-11-28 review)
+WALK_REFS = collections.deque(maxlen=64)   # (t, src, zone, line): the routes the walker was given lately - off's
+WALK_ROUTE_PTS = 60         # the route kept for the map: at most this many points
+WALK_MODES = ('route', 'arrow', 'straight', 'mobwait', 'escape', 'unstuck', 'own', 'blind')
+WALK_STEPS = os.path.join(os.path.dirname(LOG), 'walk_steps.log')
+WALK_STEPS_CAP = 2 * 1024 * 1024    # walk_steps.log this big: moved to walk_steps.previous.log (one kept) and begun again
+WALK_STEPS_HEAD = ('# one line per walking step (the walker\'s /nav route ask, or /navto\'s): time|x|y|yaw (degrees, as the '
+                   'game\'s memory has it: 0 faces -y)|mode|aim x|aim y|left|off (how far the wizard is from the route he '
+                   'was given about 1.5 s before - not the last ask\'s: that begins where he stood a step back)|side '
+                   '(L / R: where this route bends)|zone|ask (step: the step\'s own ask; fresh: its place read again '
+                   'right before the turn)|escape (the mob this answer leads out of the reach of)|mob (the mob waited '
+                   'for on the way, this answer\'s) - "" not known. mode is the ask\'s: what the walker\'s step before '
+                   'decided - escape and mob say what this answer itself does\n')
+WALK_STEPS_Q = collections.deque(maxlen=500)  # the lines waiting for walk_writer (the oldest dropped past 500)
+WALK_STEPS_CV = threading.Condition()
+WALK_STEPS_T = None
+WALK_STEPS_SAID = {'at': 0.0}       # (when a failure to write it may be logged again)
+
+
+def walk_mode(q, query=None):
+    """the walker's mode its ask says (mode=, one of WALK_MODES; "" not walking, or not one of them) - None when the
+    ask doesn't say (an older walker). query: the ask's own query string - parse_qs leaves a bare "mode=" out of q, and
+    that's "" (not walking), not an older walker's ask"""
+    if 'mode' not in q:
+        if query and re.search(r'(?:^|&)mode=(?:&|$)', query):
+            return ''
+        return None
+    m = str(q.get('mode') or '').strip().lower()
+    return m if m in WALK_MODES else ''
+
+
+def walk_saw(r, now=None):
+    """a /nav or /navto reading r: where the wizard is on the trail (WALK_TRAIL - another zone's dropped). Never raises"""
+    try:
+        p, zone = (r or {}).get('pos'), (r or {}).get('zone') or ''
+        if p is None or not zone:
+            return
+        t = time.time() if now is None else now
+        x, y = float(p[0]), float(p[1])
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return
+        with WALK_LOCK:
+            if WALK_TRAIL:
+                lt, lz, lx, ly = WALK_TRAIL[-1]
+                if lz != zone:
+                    WALK_TRAIL.clear()
+                elif t - lt < WALK_TRAIL_DT and math.hypot(x - lx, y - ly) < WALK_TRAIL_STEP:
+                    return
+            WALK_TRAIL.append((t, zone, x, y))
+            while WALK_TRAIL and t - WALK_TRAIL[0][0] > WALK_TRAIL_S:
+                WALK_TRAIL.popleft()
+    except Exception:  # noqa: BLE001 - not on the trail: the answer as it is
+        pass
+
+
+def walk_trail(zone, now=None):
+    """the trail's points [(x, y), ...] in zone over the last WALK_TRAIL_S, oldest first"""
+    t = time.time() if now is None else now
+    with WALK_LOCK:
+        return [(x, y) for at, z, x, y in WALK_TRAIL if z == zone and t - at <= WALK_TRAIL_S]
+
+
+def walk_last():
+    """a copy of the walker's last answer (WALK_LAST) - {} none"""
+    with WALK_LOCK:
+        return dict(WALK_LAST)
+
+
+def walk_forget():
+    """the walker's last answer and the trail forgotten (the tests)"""
+    with WALK_LOCK:
+        WALK_LAST.clear()
+        WALK_TRAIL.clear()
+        WALK_REFS.clear()
+
+
+def walk_ref(src, zone, now=None):
+    """the route off is measured against (walk_off's last - {'at', 'src', 'zone', 'drawn'}): of the routes the walker
+    was given by src's asks in zone over the last WALK_OFF_AGE, the newest given at least WALK_OFF_LAG before - so the
+    wizard's drift from his course over the asks between counts - else the oldest of them; {} none"""
+    t = time.time() if now is None else now
+    with WALK_LOCK:
+        refs = [e for e in WALK_REFS if e[1] == src and e[2] == zone and 0 <= t - e[0] <= WALK_OFF_AGE]
+    if not refs:
+        return {}
+    old = [e for e in refs if t - e[0] >= WALK_OFF_LAG]
+    e = old[-1] if old else refs[0]
+    return {'at': e[0], 'src': e[1], 'zone': e[2], 'drawn': e[3]}
+
+
+def walk_off(r, last, src='nav', now=None):
+    """off: how far the wizard (reading r) is from a route the walker was given - last's line as drawn (its 'drawn',
+    else 'route'; walk_ref's: the one of about WALK_OFF_LAG before), when that's an answer of the same kind of ask (src)
+    in the same zone, WALK_OFF_AGE recent - as an int; None not known. (Not this answer's own route: that starts where
+    the wizard is - 0 every time. Nor only the ask just before's: no more than the step since it)"""
+    try:
+        if not last or r is None or r.get('pos') is None:
+            return None
+        t = time.time() if now is None else now
+        if last.get('src') != src or last.get('zone') != r.get('zone') or t - (last.get('at') or 0) > WALK_OFF_AGE:
+            return None
+        line = last.get('drawn') or last.get('route')
+        if not line or len(line) < 2:
+            return None
+        import navroute
+        d = navroute.poly_dist((float(r['pos'][0]), float(r['pos'][1])), line)
+        return None if d is None or not math.isfinite(d) else int(round(d))
+    except Exception:  # noqa: BLE001 - not known
+        return None
+
+
+def walk_label(w):
+    """the map's few words for what the walker's doing (its answer w): route / waiting for <mob> / escaping <mob> /
+    getting unstuck / following the arrow / own walk / straight to the goal; '' not walking (or not known)"""
+    if not w:
+        return ''
+    mode = w.get('mode') or ''
+    if mode == 'unstuck':
+        return 'getting unstuck'
+    if w.get('escape'):
+        return 'escaping ' + w['escape']
+    if w.get('mob') is not None:
+        return 'waiting for ' + (w['mob'] or 'a mob')
+    # (the walker's other waits - another player's battle on the way (WalkDuelWait), a mob's reach ahead on the arrow's
+    # way with no route: this answer's battle or blind ahead says which)
+    if mode == 'mobwait' and w.get('duel') is not None:
+        return 'waiting for a battle'
+    if mode == 'mobwait' and w.get('blind'):
+        return 'waiting for ' + w['blind']
+    return {'arrow': 'following the arrow', 'blind': 'following the arrow', 'own': 'own walk',
+            'straight': 'straight to the goal', 'route': 'route', 'escape': 'route', 'mobwait': 'route'}.get(mode, '')
+
+
+def walk_note(r, src, mode, res, off, side, planner=None, now=None, blind='', ask='step'):
+    """the walker's answer just given for reading r (src 'nav' / 'navto'; mode its ask's - None: an older walker's, told
+    from the answer; res the planner's answer, None none; off, side as sent - side None: worked out here; blind: the mob
+    whose reach the arrow's straight way comes into (route_lines' blind ahead); ask: 'step' the step's own ask, 'fresh'
+    its place read again right before the turn - Walker.ahk WalkNavFresh) kept for the map (WALK_LAST: its route
+    straightened by planner - the field the answer came from) and written to walk_steps.log. Called once the answer's
+    gone: never in its way. Never raises"""
+    try:
+        t = time.time() if now is None else now
+        res = res or {}
+        aim = tuple(res['aim'][:2]) if res.get('aim') is not None else None
+        route = [tuple(p[:2]) for p in (res.get('route') or ())] if aim is not None else []
+        if len(route) > WALK_ROUTE_PTS:
+            step = int(math.ceil((len(route) - 1) / (WALK_ROUTE_PTS - 1)))
+            route = route[::step] + ([route[-1]] if (len(route) - 1) % step else [])
+        if side is None:
+            import navroute
+            side = navroute.bend_side(route, aim) if aim is not None else ''
+        drawn = route
+        if planner is not None and len(route) >= 3:
+            try:
+                drawn = planner.straighten(route, r.get('zone'))
+            except Exception:  # noqa: BLE001 - drawn as given
+                drawn = route
+        if mode is None:
+            mode = ('own' if src == 'navto' else 'escape' if res.get('escape') else 'mobwait' if res.get('mob') is not None
+                    else 'route' if aim is not None else '')
+        p = r.get('pos') if r else None
+        rec = {'at': t, 'src': src, 'zone': (r or {}).get('zone') or '', 'pos': (float(p[0]), float(p[1])) if p is not None else None,
+               'yaw': (r or {}).get('yaw'), 'mode': mode, 'aim': aim, 'route': route, 'drawn': drawn,
+               'left': res.get('left') if aim is not None else None, 'off': off, 'side': side or '',
+               'mob': (res.get('mob_name') or '') if res.get('mob') is not None else None, 'escape': res.get('escape') or '',
+               'duel': res.get('duel'), 'blind': blind or '', 'ask': ask or 'step'}
+        with WALK_LOCK:
+            WALK_LAST.clear()
+            WALK_LAST.update(rec)
+            if len(drawn) >= 2:
+                WALK_REFS.append((t, src, rec['zone'], list(drawn)))
+        walk_step(rec)
+    except Exception as e:  # noqa: BLE001 - not kept: the walking as it is
+        log(f'walk step: {e!r}')
+
+
+def walk_step_line(rec):
+    """walk_steps.log's line for a kept answer rec (WALK_STEPS_HEAD says its fields)"""
+    def num(v, nd=0):
+        return '' if v is None or not math.isfinite(float(v)) else (f'{float(v):.{nd}f}' if nd else str(int(round(float(v)))))
+    t = rec['at']
+    when = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t)) + f'.{int((t % 1) * 1000):03d}'
+    p, aim, yaw = rec.get('pos'), rec.get('aim'), rec.get('yaw')
+    return '|'.join([when, num(p[0]) if p else '', num(p[1]) if p else '',
+                     num(math.degrees(yaw) % 360.0) if yaw is not None else '', rec.get('mode') or '',
+                     num(aim[0]) if aim else '', num(aim[1]) if aim else '', num(rec.get('left')), num(rec.get('off')),
+                     rec.get('side') or '', str(rec.get('zone') or '').replace('|', ' '), rec.get('ask') or 'step',
+                     str(rec.get('escape') or '').replace('|', ' '),
+                     str(rec.get('mob') or ('a mob' if rec.get('mob') is not None else '')).replace('|', ' ')]) + '\n'
+
+
+def walk_step(rec):
+    """rec's line queued for walk_steps.log - written by its own thread (walk_writer), never waited for"""
+    global WALK_STEPS_T
+    line = walk_step_line(rec)
+    with WALK_STEPS_CV:
+        # (the file it's for taken now - not read by the writer later, when it may be another: the tests')
+        WALK_STEPS_Q.append((WALK_STEPS, line))
+        if WALK_STEPS_T is None:
+            WALK_STEPS_T = threading.Thread(target=walk_writer, name='walksteps', daemon=True)
+            WALK_STEPS_T.start()
+        WALK_STEPS_CV.notify()
+
+
+def walk_write(lines, path=None, cap=None):
+    """lines appended to walk_steps.log (path) - first moved to walk_steps.previous.log when that would take it past cap
+    (WALK_STEPS_CAP: one kept), its first line WALK_STEPS_HEAD. False when it couldn't be written. (Not moved - the file
+    held open by something reading it without letting it be moved, a tail of it: the lines appended all the same, the
+    move tried again with the next ones - none lost while someone watches a walk)"""
+    path = path or WALK_STEPS
+    cap = WALK_STEPS_CAP if cap is None else cap
+    body = ''.join(lines)
+    try:
+        if os.path.exists(path) and os.path.getsize(path) + len(body) > cap:
+            try:
+                os.replace(path, path[:-len('.log')] + '.previous.log' if path.endswith('.log') else path + '.previous')
+            except OSError as e:
+                if time.time() >= WALK_STEPS_SAID['at']:
+                    WALK_STEPS_SAID['at'] = time.time() + 60.0
+                    log(f"walk_steps.log couldn't be moved to walk_steps.previous.log ({e!r}) - written on past its cap")
+        new = not os.path.exists(path)
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write((WALK_STEPS_HEAD if new else '') + body)
+        return True
+    except OSError as e:
+        if time.time() >= WALK_STEPS_SAID['at']:
+            WALK_STEPS_SAID['at'] = time.time() + 60.0
+            log(f"walk_steps.log couldn't be written ({e!r})")
+        return False
+
+
+def walk_writer():
+    """walk_steps.log's thread: the lines queued written in a batch - after the walker's read in flight (gate_wait)"""
+    while True:
+        with WALK_STEPS_CV:
+            while not WALK_STEPS_Q:
+                WALK_STEPS_CV.wait()
+            items = list(WALK_STEPS_Q)
+            WALK_STEPS_Q.clear()
+        try:
+            gate_wait()
+        except Exception:  # noqa: BLE001 - written now
+            pass
+        by = {}
+        for path, line in items:
+            by.setdefault(path, []).append(line)
+        for path, lines in by.items():
+            walk_write(lines, path)
+
+
+def route_lines(r, game_dir, avoid=None, mob_near=None, cone=None, arc_r=0.0, duels=None, wall_wait=False, last=None,
+                keep=None):
     """/nav's route lines for a reading r (made with path=True); avoid: the mobs to keep away from - mob_near round
     them, out of their sight cone (degrees wide, long) in front, a walking one's swept along its way; arc_r: the
     wizard's turning circle - field 13 says whether turning walking on round to the aim stays clear of the walls;
     duels: other players' battles to keep out of (duels_now - duelavoid) - fields 14-16 the wait for one on the way;
     wall_wait: a line of mobs' wall with no way round is waited at as a mob on the way (fields 8-11 - the mobwall
-    setting; off: walked through its gap at once, as before)"""
+    setting; off: walked through its gap at once, as before); last: the walker's answer before (walk_ref's) - field 17,
+    off, how far the wizard is now from the route it gave (walk_off); field 18, side: where this route bends (L / R -
+    navroute.bend_side). keep: a dict given the planner's answer, off and side ('res', 'off', 'side' - walk_note's) and
+    the mob whose reach the arrow's way comes into ('blind' - the map's "waiting for")"""
     speed = my_speed()
     try:
         import navroute
@@ -4455,6 +4759,18 @@ def route_lines(r, game_dir, avoid=None, mob_near=None, cone=None, arc_r=0.0, du
     except Exception as e:  # noqa: BLE001 - no route: the walker steers at the target
         log(f'route: {e!r}')
         res = {'why': f'the planner failed ({e!r})'}
+    # (17, off: the wizard now against the route the walker was given before - last, about WALK_OFF_LAG ago; 18, side:
+    # where this one bends - for getting unstuck along the side the route goes)
+    off = walk_off(r, last, 'nav')
+    side = ''
+    if res.get('aim') is not None:
+        try:
+            import navroute
+            side = navroute.bend_side(res.get('route') or [], res['aim'])
+        except Exception:  # noqa: BLE001 - not known
+            side = ''
+    if keep is not None:
+        keep.update(res=res, off=off, side=side)
     # (blind|ahead|behind|in: the mob whose ring or sight the straight line to the quest's target - the arrow's way -
     # comes into, backing up would, the wizard's in now: for the walker's moves off the route; names, empty none)
     blind = []
@@ -4463,6 +4779,8 @@ def route_lines(r, game_dir, avoid=None, mob_near=None, cone=None, arc_r=0.0, du
             import navroute
             a, b, c = router(game_dir).blind(r, avoid, mob_near or navroute.MOB_NEAR, cone or navroute.MOB_CONE, speed=speed)
             blind = ['blind|' + '|'.join(s.replace('|', ' ') for s in (a, b, c))]
+            if keep is not None:
+                keep['blind'] = a
         except Exception as e:  # noqa: BLE001 - no check: as before
             log(f'blind: {e!r}')
     if res.get('aim') is None:
@@ -4485,21 +4803,47 @@ def route_lines(r, game_dir, avoid=None, mob_near=None, cone=None, arc_r=0.0, du
     # (14-16: another player's battle on the way the route can't go round - the seconds waited for it, where it is)
     duel = res.get('duel')
     tail += '|||' if duel is None else f"|{duel:.0f}|{res['duel_at'][0]:.0f}|{res['duel_at'][1]:.0f}"
+    # (17-18 appended: an older walker reads the first 16)
+    tail += '|' + ('' if off is None else str(off)) + '|' + side
     return [f"route|{res['aim'][0]:.1f}|{res['aim'][1]:.1f}|{res['left']:.0f}|" + tail] + blind
 
 
+ROUTER_MAP = None
+
+
+def map_plan_log(msg):
+    """the map's own planner's log: only its failures (its zone reads and notes are the walker's to say)"""
+    if 'failed' in msg:
+        log('map ' + msg)
+
+
+def router_map(game_dir=''):
+    """the map's own route planner (map_route - the map with no walker's answer of the last WALK_FRESH s): the walker's
+    zones borrowed (read once), but its field, carrot, waits and holds its own - the map's asks never change what the
+    walker gets (they shared one: a map ask could make the walker's field, and its escapes were the walker's)"""
+    global ROUTER_MAP
+    with NAV_LOCK:
+        if ROUTER_MAP is None:
+            import navroute
+            ROUTER_MAP = navroute.Planner(log=map_plan_log, game_dir=game_dir, geo_from=lambda: router(game_dir),
+                                          zones_kept=1)
+        return ROUTER_MAP
+
+
 def map_route(r, game_dir, avoid, duels):
-    """/navmap's route: the walker's own planner (router) asked as the walker last asked it - its mobs (avoid: the
-    ones kept away from, None not), MOBS_SHOWN's reach and cone, the battles it kept out of (duels: DUELS_SHOWN's,
-    None not known) and the wizard's speed - so the map's asks (every second while the dashboard's Map is open) never
-    hand the walker a field made for other mobs or battles than its own (one with no battle in it: its next ask walked
-    at the battle, or stood waiting for it with a way round - the field flipping each second). Not a wait (wait=False);
+    """/navmap's own route, when the walker hasn't given one lately (WALK_FRESH): the map's own planner (router_map -
+    never the walker's) asked as the walker last asked - its mobs (avoid: the ones kept away from, None not),
+    MOBS_SHOWN's reach and cone, the battles it kept out of (duels: DUELS_SHOWN's, None not known) and the wizard's
+    speed; its route straightened as the wizard would walk it (navroute.Planner.straighten). Not a wait (wait=False);
     None when it fails (the map without it)"""
     try:
         import navroute
-        return router(game_dir).route(r, wait=False, mobs=avoid, mob_near=MOBS_SHOWN.get('near') or navroute.MOB_NEAR,
-                                      cone=MOBS_SHOWN.get('cone') or navroute.MOB_CONE, duels=duels or None,
-                                      speed=my_speed())
+        p = router_map(game_dir)
+        res = p.route(r, wait=False, mobs=avoid, mob_near=MOBS_SHOWN.get('near') or navroute.MOB_NEAR,
+                      cone=MOBS_SHOWN.get('cone') or navroute.MOB_CONE, duels=duels or None, speed=my_speed())
+        if res.get('route'):
+            res['route'] = p.straighten(res['route'], r.get('zone'))
+        return res
     except Exception:  # noqa: BLE001 - the map without it
         return None
 
@@ -4819,9 +5163,13 @@ def heat_shade(img, zone, upp, ox, oy):
 
 
 def render_navmap(r, w, h, game_dir='', span=NAV_SPAN, route=None, mobs=None, rings_on=False, items=None, duels=None,
-                  walls=None, clear=False):
-    """the /navmap picture (RGB, w x h) round the wizard for a navmem reading r (r['pos'] known); route: the
-    planned route's answer (navroute) to draw, if any; mobs: the zone's mobs (mobs_now) - red dots, the quest's
+                  walls=None, clear=False, walker=None, trail=None):
+    """the /navmap picture (RGB, w x h) round the wizard for a navmem reading r (r['pos'] known); route: the map's own
+    planned route's answer (navroute - map_route) to draw, if any, from the wizard on; walker: the walker's last answer
+    (walk_last - drawn instead: the route it was given as it was, its aim ringed, fainter while it waits for a mob, its
+    age said once older than WALK_OLD, and what it's doing - walk_label - in the corner); trail: where the wizard was
+    lately [(x, y), ...] (walk_trail) - a faint white line up to him; a small key names the lines drawn (the game's
+    path blue, the route green, walked); mobs: the zone's mobs (mobs_now) - red dots, the quest's
     amber, and (rings_on: the walker keeps away from them) a faint ring round the others, mob_near across - a walking
     one (its 'vel') with an arrow the way it walks, as far as it's swept, and its ring's outline there; items: the
     things lying about it a quest has you collect (items_now) - green diamonds, the goal's brighter and named; duels:
@@ -4891,6 +5239,13 @@ def render_navmap(r, w, h, game_dir='', span=NAV_SPAN, route=None, mobs=None, ri
                   fill=col + (235,), outline=MAP_BG + (255,))
 
     me = at(r['pos'])
+    legend = []                     # (the key's lines: (words, colour, alpha) - the lines drawn)
+    # where the wizard was lately (the /nav and /navto asks' readings): a faint white line up to him, under the rest
+    if trail:
+        pts = [at(p) for p in trail] + [me]
+        if len(pts) >= 2:
+            d.line(pts, fill=MAP_ME + (MAP_TRAIL_A,), width=max(1, int(unit)), joint='curve')
+            legend.append(('walked', MAP_ME, MAP_TRAIL_A))
     path = r.get('path') or []
     if path:
         pts = [me] + [at(p) for p in path]
@@ -4899,12 +5254,29 @@ def render_navmap(r, w, h, game_dir='', span=NAV_SPAN, route=None, mobs=None, ri
         d.line(pts, fill=MAP_PATH + (230,), width=int(2 * unit), joint='curve')
         for q in pts[1:]:
             d.ellipse([q[0] - 1.6 * unit, q[1] - 1.6 * unit, q[0] + 1.6 * unit, q[1] + 1.6 * unit], fill=MAP_PATH + (255,))
-    if route and route.get('route'):
+        legend.append(("game's quest path", MAP_PATH, 230))
+    if walker is not None:
+        # (the route the walker was given, as it was - from where the wizard was then; its aim ringed; fainter while it
+        # stands waiting for a mob - the line leads through it)
+        line = walker.get('drawn') or walker.get('route') or []
+        alpha = 120 if walker.get('mob') is not None else 235
+        age = time.time() - (walker.get('at') or 0)
+        if len(line) >= 2:
+            d.line([at(p) for p in line], fill=MAP_ROUTE + (alpha,), width=int(2 * unit), joint='curve')
+        if walker.get('aim') is not None:
+            q = at(walker['aim'])
+            d.ellipse([q[0] - 4.0 * unit, q[1] - 4.0 * unit, q[0] + 4.0 * unit, q[1] + 4.0 * unit], outline=MAP_ROUTE + (alpha,),
+                      width=max(1, int(unit)))
+            d.ellipse([q[0] - 2.2 * unit, q[1] - 2.2 * unit, q[0] + 2.2 * unit, q[1] + 2.2 * unit], fill=MAP_ROUTE + (255,), outline=MAP_BG + (255,))
+        if len(line) >= 2 or walker.get('aim') is not None:
+            legend.append(('route' + (f', {age:.0f} s ago' if age > WALK_OLD else ''), MAP_ROUTE, alpha))
+    elif route and route.get('route'):
         pts = [me] + [at(p) for p in route['route'][1:]]
         if len(pts) >= 2:
             d.line(pts, fill=MAP_ROUTE + (235,), width=int(2 * unit), joint='curve')
         q = at(route['aim'])
         d.ellipse([q[0] - 2.2 * unit, q[1] - 2.2 * unit, q[0] + 2.2 * unit, q[1] + 2.2 * unit], fill=MAP_ROUTE + (255,), outline=MAP_BG + (255,))
+        legend.append(('route', MAP_ROUTE, 235))
     if r['goal'] is not None:
         q = at(r['goal'])
         door = (r['hops'] or 0) > 0
@@ -5030,6 +5402,21 @@ def render_navmap(r, w, h, game_dir='', span=NAV_SPAN, route=None, mobs=None, ri
     if layers is None or layers.why:
         tedge = 10 if clear else 4
         d.text((w * S - tedge * unit, h * S - tedge * unit), 'no map for this zone', fill=MAP_TEXT + (200,), font=f, anchor='rs')
+    # the key, top left: what the walker's doing (its mode - walk_label), then a short stroke and the name of each line
+    # drawn (the blue one is the game's own path, the green one the route walked by)
+    doing = walk_label(walker) if walker is not None else ''
+    if legend or doing:
+        kx, ky, row = edge * unit, edge * unit, 7 * unit
+        fk = map_font(int(5.5 * unit))
+        if doing:
+            d.text((kx, ky + row / 2), doing, fill=MAP_TEXT + (240,), font=fk, anchor='lm', stroke_width=max(1, int(unit * 0.8)),
+                   stroke_fill=MAP_BG + (255,))
+            ky += row
+        for words, col, a in legend:
+            d.line([(kx, ky + row / 2), (kx + 6 * unit, ky + row / 2)], fill=col + (max(a, 160),), width=max(1, int(1.6 * unit)))
+            d.text((kx + 8 * unit, ky + row / 2), words, fill=MAP_TEXT + (220,), font=fk, anchor='lm',
+                   stroke_width=max(1, int(unit * 0.8)), stroke_fill=MAP_BG + (255,))
+            ky += row
     out = img.convert('RGBA')
     if rings is not None:
         out.alpha_composite(rings.resize((w, h), Image.BOX))
@@ -5040,7 +5427,9 @@ def render_navmap(r, w, h, game_dir='', span=NAV_SPAN, route=None, mobs=None, ri
 def map_picture(w, h, span=NAV_SPAN, clear=False):
     """the map round the wizard, w x h, span game units across its shorter side (render_navmap - the dashboard's
     /navmap; clear: the overlay's /ovmap, RGBA) with the mobs, duels, items, route and walls as the walker last
-    asked: (picture, '') - or (None, why) when the game or the wizard's position can't be read"""
+    asked - the route it was given (walk_last, the last WALK_FRESH s; else the map's own - map_route) and the trail of
+    where the wizard walked (walk_trail): (picture, '') - or (None, why) when the game or the wizard's position can't
+    be read"""
     nm = nav_reader()
     r, why = nm.read(path=True)
     if r is None:
@@ -5055,8 +5444,14 @@ def map_picture(w, h, span=NAV_SPAN, clear=False):
     # (other players' battles as the walker's last ask kept out of them - drawn, and in the map's route ask:
     # the field it may make is the walker's own - map_route)
     duels = DUELS_SHOWN.get('list') if time.time() - (DUELS_SHOWN.get('at') or 0) < 10 else None
-    route = map_route(r, nm.game_dir, [m for m in mobs if not m['quest']] if fresh and MOBS_SHOWN.get('avoid') else None,
-                      duels)
+    # (what the walker's doing: its last answer - the route it was given, its aim and mode - when it's given one in this
+    # zone in the last WALK_FRESH s; else the map plans its own, as before - on its own planner, never the walker's)
+    walker = walk_last()
+    if not walker or walker.get('zone') != r.get('zone') or time.time() - (walker.get('at') or 0) > WALK_FRESH:
+        walker = None
+    route = None if walker is not None else map_route(
+        r, nm.game_dir, [m for m in mobs if not m['quest']] if fresh and MOBS_SHOWN.get('avoid') else None, duels)
+    trail = walk_trail(r.get('zone') or '')
     # (the quest items as the walker's last /items split them - the items lying about, and any other
     # thing it took as the quest's: not every object and NPC of the zone)
     items, _ = items_now()
@@ -5068,7 +5463,7 @@ def map_picture(w, h, span=NAV_SPAN, clear=False):
     walls = ROUTER.field if ROUTER is not None else None
     with MAP_LOCK:
         img = render_navmap(r, w, h, nm.game_dir, span, route, mobs, bool(fresh and MOBS_SHOWN.get('avoid')), items,
-                            duels, walls, clear=clear)
+                            duels, walls, clear=clear, walker=walker, trail=trail)
     return img, ''
 
 
@@ -5436,8 +5831,15 @@ class Handler(BaseHTTPRequestHandler):
                     spare = min(5000.0, max(0.0, float(q.get('spare') or 0)))
                 except ValueError:
                     spare = 0.0
-                return self.reply('\n'.join(navto_lines(target, nav_reader().game_dir, avoid, near, cone, spare,
-                                                        q.get('duels', '0') not in ('', '0'))))
+                # (the walk kept for the map and walk_steps.log once the answer's gone - mode own unless the ask says)
+                kept = {}
+                game_dir = nav_reader().game_dir
+                self.reply('\n'.join(navto_lines(target, game_dir, avoid, near, cone, spare,
+                                                 q.get('duels', '0') not in ('', '0'), keep=kept)))
+                if kept.get('r') is not None:
+                    walk_note(kept['r'], 'navto', walk_mode(q, u.query) or 'own', kept.get('res'), kept.get('off'), None,
+                              router_to(game_dir))
+                return
             if u.path == '/blockers':
                 nm = nav_reader()
                 r, why = nm.read(path=False)
@@ -5601,11 +6003,14 @@ class Handler(BaseHTTPRequestHandler):
                 if r is None:
                     return self.reply('ERR ' + why)
                 lines = nav_lines(r, with_path)
+                # (where the wizard is, on the map's trail - the dashboard's asks too)
+                walk_saw(r)
                 # (a zone the walker's in: its file's things built in a thread - for /items?far=1 - once per zone)
                 places_want(r, nm.game_dir)
                 # (the quest's goal from the game's memory - the line the mobs are matched against, and /nav's last line;
                 # its reader made in a thread the first time: not waited for here)
                 goal, _ = goal_now(r)
+                kept = None
                 if with_route:
                     # (the mobs kept away from: all but the quest's - asked for with avoid=1)
                     avoid, near, cone, duels, mobs = None, None, None, None, None
@@ -5636,10 +6041,20 @@ class Handler(BaseHTTPRequestHandler):
                     # (the route memory: this reading kept for the leg being walked - and its heat for the planner
                     # with heat=1 - before the route's asked for; the zone's mobs read with avoid=1, the goal's among them)
                     route_heat(q, r, goal, mobs if avoid is not None else None)
+                    # (the walker's answers before: off - field 17 - is the wizard now against the route given about
+                    # WALK_OFF_LAG before (walk_ref); this one kept for the map and walk_steps.log once it's gone -
+                    # walk_note)
+                    kept = {}
                     lines += route_lines(r, nm.game_dir, avoid, near, cone, arc_r, duels,
-                                         bool(avoid) and q.get('walls', '0') not in ('', '0'))
+                                         bool(avoid) and q.get('walls', '0') not in ('', '0'),
+                                         last=walk_ref('nav', r.get('zone') or ''), keep=kept)
                 lines.append(goal_nav_line(goal))
-                return self.reply('\n'.join(lines))
+                self.reply('\n'.join(lines))
+                if kept is not None:
+                    walk_note(r, 'nav', walk_mode(q, u.query), kept.get('res'), kept.get('off'), kept.get('side'),
+                              router(nm.game_dir), blind=kept.get('blind') or '',
+                              ask='fresh' if q.get('fresh', '0') not in ('', '0') else 'step')
+                return
             if u.path == '/goal':
                 nm = nav_reader()
                 r, why = nm.read(path=False, wait=0.3)

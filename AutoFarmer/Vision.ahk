@@ -220,10 +220,14 @@ VisionPython()
 ;the helper is paused - VisionOn 0, ImageSearch for the cards and no game-memory reads till VisionRetry finds it
 ;answering again or restarts it: VisionBackOff; VisionErr says why). noCount: an ERR or no answer
 ;doesn't count towards that (/nav: the game not running is no reason to stop asking about cards)
+;(a /navto ask is one of the bot's own walks - Dungeons, Party, Potions, Puzzle, Collect, to a spot of its own: the walker's
+;mode is own meanwhile, on the /nav asks the turns of those walks make - Walker.ahk WalkModeOwn, 3 s after the last)
 VisionGet(path, timeoutMs := 1500, noCount := false)
 	{
 	global VisionErr, ErrorLevel, VisionOn, VisionFails ; (v1 globals it sets)
 	VisionErr := ""
+	if (SubStr(path, 1, 7) = "/navto?" && V1IsFunc("WalkModeOwn"))
+		%"WalkModeOwn"%.Call()
 	;(the helper's gone: no point asking - a closed port costs 2 s; restarted in a few seconds)
 	if (VisionOn && VisionPid)
 		{
@@ -817,6 +821,11 @@ global NavUiWhy, NavUiWaitUntil, NavUiRootW
 ;  duel, duelx, duely  (withRoute, avoidMobs and duelavoid only) another player's battle on the way the route can't go
 ;            round (a duel circle in the game's memory - not confirmed in the game yet): the seconds waited for it, where
 ;            it is; "" otherwise (an older helper sends none)
+;  off       (withRoute only) how far the wizard is off the route the walker was given about 1.5 s before (as drawn,
+;            straightened - this answer's own starts at the wizard: always 0) - game units, a whole number; "" not known (no
+;            route then, an older helper)
+;  side      (withRoute only) which side of the line from the wizard to the aim the route bends to within about 400 units
+;            along it: "L" or "R"; "" straight on, not known, or an older helper - Walker.ahk's Unstick goes that way
 ;  goaltext, goaltype, goalstatus, goalcount, goaltotal, goalshown  the quest's goal line from the game's memory and its
 ;            kind, status, count, total, on screen (1/0) - as NavGoal's; "" when it can't be read (or an older helper)
 ;  noplace   1: the game shows no way to the goal - no arrow (its goal reads exactly 0, 0, 0 and the arrow's distance -1:
@@ -835,7 +844,10 @@ global NavUiWhy, NavUiWaitUntil, NavUiRootW
 ;avoidMobs (with withRoute): the route kept out of what the zone's mobs see (mobshape, mobradius) - but not those named in
 ;goalLine, the quest's goal line (or a function giving it: called only if the ask is sent), nor one by the quest's
 ;goal (the helper decides)
-NavRead(timeoutMs := 150, withPath := false, withRoute := false, avoidMobs := false, goalLine := "", freshMobs := false)
+;Each ask says what the walker's doing (&mode=: Walker.ahk WalkModeNow - route, blind, arrow, straight, mobwait, escape, unstuck,
+;own; "" not walking): the helper's map and its walk_steps.log say it - an older helper leaves it out. againAsk: the walker's
+;place read again right before a turn (Walker.ahk WalkNavFresh - &fresh=1): walk_steps.log tells it from the step's own ask
+NavRead(timeoutMs := 150, withPath := false, withRoute := false, avoidMobs := false, goalLine := "", freshMobs := false, againAsk := false)
 	{
 	global NavWhy, NavUnblock, NavWait, NavWaitUntil, NavRouteAt ; (v1 globals it sets)
 	if (!Stat("navmem"))
@@ -861,7 +873,9 @@ NavRead(timeoutMs := 150, withPath := false, withRoute := false, avoidMobs := fa
 		unblock .= NavRouteArgs()
 	;(the wizard's turning circle: the helper looks round its arc to the aim - walls on it or not)
 	arcAsk := (withRoute && V1IsFunc("WalkTurnRadius")) ? "&arcr=" WalkTurnRadius.Call() : ""
-	answer := VisionGet("/nav?path=" (withPath ? 1 : 0) "&route=" (withRoute ? 1 : 0) unblock arcAsk, timeoutMs, true)
+	;(what the walker's doing - the helper's map and step log: a word, nothing to escape in it)
+	modeAsk := (V1IsFunc("WalkModeNow") ? "&mode=" %"WalkModeNow"%.Call() : "") (againAsk ? "&fresh=1" : "")
+	answer := VisionGet("/nav?path=" (withPath ? 1 : 0) "&route=" (withRoute ? 1 : 0) unblock arcAsk modeAsk, timeoutMs, true)
 	if (InStr(unblock, "&unblock=1") && answer != "")
 		NavUnblock := 0
 	if (withRoute && answer != "")
@@ -876,7 +890,7 @@ NavRead(timeoutMs := 150, withPath := false, withRoute := false, avoidMobs := fa
 	nav := V1Obj({ok: "", zone: "", x: "", y: "", z: "", yaw: "", tx: "", ty: "", tz: "", gx: "", gy: "", gz: ""
 		, hops: "", dist: "", enabled: "", questid: "", goalid: "", ax: "", ay: "", left: "", routewhy: "", jump: "", jx: "", jy: ""
 		, mob: "", mx: "", my: "", mobname: "", escape: "", blindahead: "", blindback: "", blindin: "", arc: "", duel: "", duelx: "", duely: ""
-		, goaltext: "", goaltype: "", goalstatus: "", goalcount: "", goaltotal: "", goalshown: "", noplace: "", noplaceheld: "", mobscan: ""})
+		, off: "", side: "", goaltext: "", goaltype: "", goalstatus: "", goalcount: "", goaltotal: "", goalshown: "", noplace: "", noplaceheld: "", mobscan: ""})
 	Loop Parse, answer, "`n", "`r"
 		{
 		navLine := A_LoopField
@@ -907,6 +921,15 @@ NavRead(timeoutMs := 150, withPath := false, withRoute := false, avoidMobs := fa
 			;an older helper's line stops at 13)
 			if (f.Length >= 16)
 				nav.duel := NavNum(V1At(f, 14)), nav.duelx := NavNum(V1At(f, 15)), nav.duely := NavNum(V1At(f, 16))
+			;(17: how far the wizard is off the route he was given about 1.5 s before, game units; 18: the side the route bends to from the line to the aim -
+			;L / R, "" straight or not known. An older helper's line stops at 16)
+			if (f.Length >= 17)
+				nav.off := NavNum(V1At(f, 17))
+			if (f.Length >= 18)
+				{
+				navSide := StrUpper(Trim(V1At(f, 18)))
+				nav.side := (navSide = "L" || navSide = "R") ? navSide : ""
+				}
 			}
 		;(the mob whose ring or sight the arrow's straight way comes into, and backing up would - moves off the route)
 		else if (V1At(f, 1) = "blind" && withRoute)

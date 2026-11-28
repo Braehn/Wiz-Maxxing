@@ -506,7 +506,8 @@ class MapPicture(Base):
         finally:
             V.MAP_FONTS.clear()
             V.MAP_FONTS.update(fonts)
-        self.assertEqual(a, 'ba2a1ab1cb3529c69bc325170dca8dc4227f31a5176dcdd1edf23f8a247d4f82', GOLDEN_TAKEN)
+        # (scene a: with the key naming its lines - the game's quest path and the route - 2026-11-28; taken on 13.0.0 / 2.5.5)
+        self.assertEqual(a, '213df30e0603fa4594facef774f42cd3927b0da617c58037d74be6aa8b76f2f7', GOLDEN_TAKEN)
         self.assertEqual(b, '114979cd63e872f42b695f120d1e142db764cde9acd17c9efedc4ebe764cd39b', GOLDEN_TAKEN)
         self.assertEqual(t, '78105f9f95b1b4e4b5bb4a6c0d4f34b515ad51a6d89e257242136ab3267ab1ca', GOLDEN_TAKEN)
 
@@ -671,6 +672,9 @@ class Routes(Base):
         V.map_route = lambda *a, **k: None
         V.MOBS_SHOWN['at'] = V.DUELS_SHOWN['at'] = V.ITEMS_SHOWN['at'] = 0
         V.ROUTER = None
+        # (no walker's answer nor trail from another test: the map as the map alone draws it)
+        V.walk_forget()
+        self.addCleanup(V.walk_forget)
         self.dir = self.tmpdir()
 
     def ask(self, method, path, body=None, headers=None):

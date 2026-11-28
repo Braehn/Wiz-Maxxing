@@ -858,14 +858,17 @@ class Helper(unittest.TestCase):
             self.assertIs(fake.kw['wall_wait'], True)
             fake.route = lambda r, **kw: {'aim': (1.0, 2.0), 'left': 300.0, 'route': [], 'why': ''}
             f = V.route_lines({'pos': (0.0, 0.0, 0.0)}, '', None, 300.0, (0.0, 0.0))[0].split('|')
-            self.assertEqual(len(f), 16)
+            # (17-18 appended, 2026-11-28: off - none known without the walker's last answer - and side)
+            self.assertEqual(len(f), 18)
             self.assertEqual(f[13:16], ['', '', ''])
+            self.assertEqual(f[16:18], ['', ''])
         finally:
             V.router = old
 
     def test_map_route_keeps_the_walkers_field(self):
-        # (the dashboard's map asks the walker's planner every second: with the battles the walker kept out of, its
-        # field stays the walker's - before, a map ask with none replaced it with one walking at the battle)
+        # (the dashboard's map asked the walker's planner every second - a map ask with other battles replaced its field
+        # with one walking at the battle. Since 2026-11-28 the map plans on its own planner (router_map: the walker's
+        # zones borrowed): whatever it asks with, the walker's field, carrot and escapes stay the walker's)
         V = self.V
         p, _, _ = planner()
         r = reading()
@@ -876,27 +879,29 @@ class Helper(unittest.TestCase):
         self.assertTrue(f1.duels)
         V.MOBS_SHOWN.update(near=R.MOB_NEAR, cone=R.MOB_CONE, avoid=True, at=time.time(), quest=set())
         V.DUELS_SHOWN.update(list=duels, at=time.time())
-        old = V.router
+        old, old_map = V.router, V.ROUTER_MAP
         V.router = lambda game_dir='': p
+        V.ROUTER_MAP = None
         try:
             time.sleep(R.MOB_REPLAN + 0.05)
-            self.assertIsNotNone(V.map_route(r, '', mobs, V.DUELS_SHOWN['list']))
-            t0 = time.time()
-            while (p.busy or p.want is not None) and time.time() - t0 < 10:
-                time.sleep(0.005)
-            self.assertIs(p.field, f1)
+            for ask_duels in (V.DUELS_SHOWN['list'], None):
+                got = None
+                for _ in range(200):
+                    got = V.map_route(r, '', mobs, ask_duels)
+                    if got and got.get('aim') is not None:
+                        break
+                    time.sleep(0.01)
+                self.assertIsNotNone(got and got.get('aim'))
+                self.assertIs(p.field, f1)
+                self.assertIsNone(p.want)
+            m = V.ROUTER_MAP
+            self.assertIsNot(m, p)
+            self.assertIs(m.zones['Test/Flat'], p.zones['Test/Flat'])        # (the zone borrowed, not read again)
             out = p.route(r, wait=True, mobs=mobs, duels=duels)
             self.assertNotIn('duel', out)
             self.assertGreater(min(math.hypot(q[0], q[1] - 1000.0) for q in out['route']), R.DUEL_R)
-            # (the map's ask as it was - no battles: a field without the battle, the walker's next ask walking at it)
-            time.sleep(R.MOB_REPLAN + 0.05)
-            V.map_route(r, '', mobs, None)
-            t0 = time.time()
-            while (p.busy or p.want is not None) and time.time() - t0 < 10:
-                time.sleep(0.005)
-            self.assertEqual(p.field.duels, ())
         finally:
-            V.router = old
+            V.router, V.ROUTER_MAP = old, old_map
 
     def test_duels_now_filter(self):
         V = self.V

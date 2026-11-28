@@ -1879,11 +1879,16 @@ DashSet(control, text)
 ;---- The map ----
 ;
 ;A window with a top-down picture of the zone the wizard is in, drawn by the vision helper (/navmap: the
-;floor, what's in the way, the game's path, the wizard as an arrow, where the arrow points, the goal), and
-;under it a line off /nav: the zone, where the wizard is, how far the goal is. Read from the game's memory by
-;the helper (read-only). A new picture once a second while it's shown; closing it only hides it (and stops
-;asking). Its requests don't wait for the answer - the next tick (every 250 ms) picks it up - so the bot never
-;waits for the map. It never takes the focus by itself. Its place is kept in dashboard.ini [map].
+;floor, what's in the way, the game's quest path (blue, labelled so), the route the walker is following
+;(green: the last route the helper gave the walker, with the point it steers at and, over 3 s old, its age -
+;the helper plans one of its own only when the walker hasn't asked for 5 s), where the wizard has been (a
+;faint trail), what the walker is doing (a small label: route, waiting for a mob, escaping one, getting
+;unstuck...), the wizard as an arrow, where the arrow points, the goal), under it a key to the three lines
+;(green, blue, faint - always shown) and a line off /nav: the zone, where the wizard is, how far the goal is.
+;Read from the game's memory by the helper (read-only). A new picture once a second while it's shown; closing
+;it only hides it (and stops asking). Its requests don't wait for the answer - the next tick (every 250 ms)
+;picks it up - so the bot never waits for the map. It never takes the focus by itself. Its place is kept in
+;dashboard.ini [map].
 ;(v2 port: the window is the Gui object MapGui - v1's GUI Map; Map is v2's class)
 
 ;View > Map / the tray menu: shows or hides it
@@ -1912,7 +1917,13 @@ DashMapMake()
 	MapGui.OnEvent("Size", MapGuiSize)
 	MapGui.BackColor := "1B1D22"
 	MapGui.MarginX := 8, MapGui.MarginY := 8
-	DashMapPicH := MapGui.Add("Picture", "x8 y8 w624 h460 vDashMapPic").Hwnd
+	DashMapPicH := MapGui.Add("Picture", "x8 y8 w624 h442 vDashMapPic").Hwnd
+	;(the key to the picture's lines, each in its line's colour - vision.py MAP_ROUTE, MAP_PATH, and the trail's
+	;faint grey; moved with the window by DashMapFit. The mode label is in the picture itself)
+	MapGui.SetFont("s8 w400", "Consolas")
+	MapGui.Add("Text", "x8 y456 h16 c6EE7B7 vDashMapKeyRoute", "green: the route he's following")
+	MapGui.Add("Text", "x+16 yp h16 c8AB4F8 vDashMapKeyPath", "blue: the game's quest path")
+	MapGui.Add("Text", "x+16 yp h16 c9AA0A6 vDashMapKeyTrail", "faint: where he's been")
 	MapGui.SetFont("s9 w400 cDADADA", "Consolas")
 	;(one line: cut with "..." when it's longer than the window is wide, not wrapped)
 	MapGui.Add("Text", "x8 y474 w624 h18 +0x400C vDashMapText", "Asking the vision helper for the map...")
@@ -2154,8 +2165,8 @@ DashMapNum(v)
 	return v = "" ? "?" : V1Round(v)
 	}
 
-;Fits the picture and the line to the window (gw, gh: its inside at 100% display scaling, as GuiSize gives
-;them; blank: the window's now)
+;Fits the picture, the key and the line to the window (gw, gh: its inside at 100% display scaling, as GuiSize
+;gives them; blank: the window's now). The key keeps its words' widths: a narrow window cuts it off at the right
 DashMapFit(gw := "", gh := "")
 	{
 	if (gw = "")
@@ -2164,7 +2175,9 @@ DashMapFit(gw := "", gh := "")
 		DllCall("GetClientRect", "Ptr", DashMapHwnd, "Ptr", rc.Ptr)
 		gw := Round(NumGet(rc, 8, "Int") * 96 / A_ScreenDPI), gh := Round(NumGet(rc, 12, "Int") * 96 / A_ScreenDPI)
 		}
-	MapGui["DashMapPic"].Move(, , Max(16, gw - 16), Max(16, gh - 40))
+	MapGui["DashMapPic"].Move(, , Max(16, gw - 16), Max(16, gh - 58))
+	for each, key in ["DashMapKeyRoute", "DashMapKeyPath", "DashMapKeyTrail"]
+		MapGui[key].Move(, gh - 44)
 	MapGui["DashMapText"].Move(, gh - 26, Max(16, gw - 16))
 	}
 

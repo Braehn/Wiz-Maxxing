@@ -67,6 +67,14 @@ Mobs (the game's memory: navmem's mobs, those the caller wants avoided - not the
     and sight - of those about as short as the shortest, the one with the least way left to the goal (the
     quest's way); none: as far out as such a line gets. Once out, the waits above as before - the time spent
     getting out counted in the wait. No way out at all: the waits as before.
+  * The escape held: a mob the wizard got out of the reach of is planned round HOLD_MARGIN wider till HOLD_S after
+    he's out of it (its real reach is still what he gets out of and waits for; the band a little dearer, HOLD_COST -
+    not a ring: only where it's nearer than any other mob's reach, so never pushing a route onto a neighbour's, and
+    the wizard standing in it isn't 'in a ring' for the aim's look) - so the next routes go round it, not straight back
+    into its reach. Getting out of it and waiting for it on the way taking turns (within HOLD_TURNS_S):
+    for HOLD_TURNS_S it's wider and its ring and sight HOLD_DEAR times dearer too (not their soft edge) - a way round
+    it taken, even a long one; none, the wait
+    as before. Each logged at most once a minute a mob.
   * A mob walking (MobMotion: its readings over the last MOTION_FIT s - a straight line fitted to them - at least
     MOVE_MIN units a second and two squares on; the caller's 'vel' with 'moving'): its ring and sight are swept along
     its way - where it will be over the next MOTION_AHEAD_S s, no further than MOTION_AHEAD_U, facing as it does (its
@@ -167,6 +175,18 @@ ESC_REACH = 700.0       # the wizard inside a mob's ring or sight: a way out loo
 ESC_RAYS = 48           # ...along this many straight lines...
 ESC_MARGIN = 2 * CELL   # ...to a spot this much clear of every ring and sight...
 ESC_SLACK = (1.5, 4 * CELL)   # ...those up to this much longer than the shortest (times, or plus) taken as short
+# A mob just got out of the reach of (the escape held - getting out and walking back in took turns: 525 s with no way
+# made, 2026-11-28): planned round wider for a moment, so the next routes go round it, not straight back into its reach
+HOLD_MARGIN = 200.0     # its ring (and sight) planned round this much wider - a band outside its real reach...
+HOLD_COST = 4.0         # ...each square of it this much dearer (as MOB_SOFT_COST: not a ring - the mask is the real
+                        # reach; only where it's nearer its reach than any other mob's)...
+HOLD_S = 5.0            # ...till this long after the wizard is out of it (s) - its real reach still what he escapes
+HOLD_TURNS_S = 30.0     # getting out of a mob's reach and waiting for it on the way this near in time (s): taking turns...
+HOLD_DEAR = 4.0         # ...then its ring and sight (not their soft edge) this many times dearer (and wider as above) for HOLD_TURNS_S: a way
+                        # round it taken, even a long one - none at all, the wait as before
+HOLD_SAID = 60.0        # each mob's hold logged at most this often (s)
+SIDE_ALONG = 400.0      # /nav's side: the route looked along this far for where it bends...
+SIDE_LEAST = 30.0       # ...at least this far off the straight line to the aim (less: straight - the grid's staircase)
 BLIND_AHEAD = 500.0     # the walker's moves off the route: the straight line to the quest's target looked along this far...
 BLIND_BACK = 300.0      # ...and backing up straight, this far (blind)
 # Mobs walking (MobMotion) - the numbers to tune from navmem.py --mobs --motion in the game
@@ -651,15 +671,18 @@ def _sl(d, n):
 
 # ---------------------------------------------------------------- mobs walking, lines of mobs, battles (see the top)
 def _mob_tuple(m):
-    """(x, y, z, yaw, sees, vel, gid, walls) - a mob as a field keeps it - of Planner.route's tuples or a shorter one
-    (x, y, z[, yaw[, sees[, vel[, gid[, walls]]]]]): vel its (vx, vy) units / s while it walks (None: as it stands), gid
-    its global id (None: matched by place), walls False: the gaps by it let go of (a 'gap' wait given up)"""
+    """(x, y, z, yaw, sees, vel, gid, walls, hold, dear) - a mob as a field keeps it - of Planner.route's tuples or a
+    shorter one (x, y, z[, yaw[, sees[, vel[, gid[, walls[, hold[, dear]]]]]]]): vel its (vx, vy) units / s while it
+    walks (None: as it stands), gid its global id (None: matched by place), walls False: the gaps by it let go of (a
+    'gap' wait given up); hold: units its ring and sight are planned round wider (0: as they are - the escape held,
+    HOLD_MARGIN), dear: its costs times this (1: as they are - getting out of it and waiting for it taking turns)"""
     n = len(m)
     vel = m[5] if n > 5 else None
     if vel is not None and not (math.isfinite(vel[0]) and math.isfinite(vel[1]) and math.hypot(vel[0], vel[1]) > 1e-6):
         vel = None
     return (m[0], m[1], m[2], m[3] if n > 3 else None, m[4] if n > 4 else True,
-            (float(vel[0]), float(vel[1])) if vel is not None else None, m[6] if n > 6 else None, m[7] if n > 7 else True)
+            (float(vel[0]), float(vel[1])) if vel is not None else None, m[6] if n > 6 else None, m[7] if n > 7 else True,
+            float(m[8]) if n > 8 and m[8] else 0.0, float(m[9]) if n > 9 and m[9] else 1.0)
 
 
 def _duel_tuple(d):
@@ -700,9 +723,64 @@ def heading_yaw(vel):
 
 
 def _near_box(x0, y0, x1, y1, m, reach):
-    """mob m (a field's tuple) near enough the box x0..x1, y0..y1 to reach into it: within reach (and its sweep)"""
-    r = reach + sweep_of(m[5])[1]
+    """mob m (a field's tuple) near enough the box x0..x1, y0..y1 to reach into it: within reach (and its sweep, and
+    its hold)"""
+    r = reach + sweep_of(m[5])[1] + (m[8] if len(m) > 8 else 0.0)
     return x0 - r <= m[0] <= x1 + r and y0 - r <= m[1] <= y1 + r
+
+
+def poly_dist(p, pts):
+    """how far point p (x, y) is from the line through pts [(x, y), ...] (each stretch between two of them), across
+    the ground - None with no points"""
+    if not pts:
+        return None
+    if len(pts) == 1:
+        return math.hypot(p[0] - pts[0][0], p[1] - pts[0][1])
+    best = math.inf
+    for a, b in zip(pts, pts[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 < 1e-9 else min(1.0, max(0.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+        best = min(best, math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy)))
+    return best
+
+
+def bend_side(pts, aim, along=SIDE_ALONG, least=SIDE_LEAST):
+    """'L' / 'R': which side of the straight line from the route's start (pts[0] - the wizard) through aim the route pts
+    bends to within along of the way along it - its point furthest off that line, at least least off it; '' straight
+    (or not known). R is clockwise seen from above with +x right and +y up (the map's way up): the side Walker.ahk's
+    WalkNavHeading calls + (to the right) before WkNavSign turns it round. Only up to the aim: with the short aim of a
+    tight spot, a bend beyond it may be round the other side of what the line to the aim grazes"""
+    if not pts or len(pts) < 2 or aim is None:
+        return ''
+    x0, y0 = pts[0][0], pts[0][1]
+    ux, uy = aim[0] - x0, aim[1] - y0
+    L = math.hypot(ux, uy)
+    if L < 1.0:
+        return ''
+    # (how far along the route the aim is - where it passes nearest it)
+    run, near, to_aim = 0.0, math.inf, 0.0
+    for a, b in zip(pts, pts[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 < 1e-9 else min(1.0, max(0.0, ((aim[0] - a[0]) * dx + (aim[1] - a[1]) * dy) / L2))
+        dd = math.hypot(aim[0] - (a[0] + t * dx), aim[1] - (a[1] + t * dy))
+        if dd < near - 1e-6:
+            near, to_aim = dd, run + t * math.sqrt(L2)
+        run += math.sqrt(L2)
+    along = min(along, to_aim + 1.0)
+    run, prev, best = 0.0, pts[0], 0.0
+    for q in pts[1:]:
+        run += math.hypot(q[0] - prev[0], q[1] - prev[1])
+        prev = q
+        if run > along:
+            break
+        d = (ux * (q[1] - y0) - uy * (q[0] - x0)) / L
+        if abs(d) > abs(best):
+            best = d
+    if abs(best) < least:
+        return ''
+    return 'L' if best > 0 else 'R'
 
 
 def _mob_cost(dx, dy, yaw, cone_on, mob_near, soft, cone, sight):
@@ -997,21 +1075,34 @@ class Field:
         kept = tuple(m for m in storey if _near_box(self.x0, self.y0, x1, y1, m, reach))
         self.mobs, self.mob_mask, self.cone = kept, np.zeros((self.ny, self.nx), dtype=bool), cone
         walls = []
+        # (the held mobs' bands - Planner._held - and every mob's costs summed on each square, made only when one's held)
+        held, mobsum = [], None
+        if any(m[8] > 0 for m in kept):
+            mobsum = np.zeros((self.ny, self.nx))
         if kept:
             cx = self.x0 + (np.arange(self.nx) + 0.5) * CELL
             cy = self.y0 + (np.arange(self.ny) + 0.5) * CELL
             for m in kept:
                 mx, my, _, myaw, msees, mvel = m[:6]
+                # (one just got out of the reach of: planned round wider - and, escapes and waits for it taking turns,
+                # dearer - for a moment: Planner._held. Else exactly as before)
+                hold, dear = m[8], m[9]
+                mnear, msoft, msight = mob_near + hold, soft + hold, (sight + hold if sight > 0 else sight)
                 ahead, along = sweep_of(mvel)
                 cone_on = sight > 0 and msees
-                # (only the squares it can reach - its ring's soft edge, its sight's, its sweep: nothing beyond is added to)
-                sj, si = self._span(mx, my, max(soft, sight + 150 if cone_on else 0.0) + CELL + along)
+                # (only the squares it can reach - its ring's soft edge, its sight's, its sweep, its hold: nothing beyond
+                # is added to)
+                sj, si = self._span(mx, my, max(msoft, msight + 150 if cone_on else 0.0) + CELL + along)
                 if sj is None:
                     continue
                 X, Y = cx[si][None, :], cy[sj][:, None]
                 # (its ring, dearer up to soft; its sight: the cone in front of it - its facing unknown, all round; a
-                # little wider and longer, dearer less and less)
+                # little wider and longer, dearer less and less. Its real reach: the hold isn't a ring - the mask (is
+                # the wizard in a ring, the aim's look, the lines of mobs' gaps) as it really is, the hold a soft band
+                # outside it alone - not pushing a route onto a neighbour's ring, nor dropping the others' rings from
+                # the aim's look while the wizard stands in the band)
                 parts, inner = _mob_cost(X - mx, Y - my, myaw, cone_on, mob_near, soft, cone, sight)
+                band = _mob_cost(X - mx, Y - my, myaw, cone_on, mnear, msoft, cone, msight)[1] if hold > 0 else None
                 if along > 0:
                     # (walking: its ring and sight where it will be over the next `ahead` s - facing as it does, else
                     # the way it walks - each square as dear as the dearest of them, less and less further on; none
@@ -1025,13 +1116,32 @@ class Field:
                                            cone, sight)
                         best = np.maximum(best, (pk[0] + pk[1] if len(pk) > 1 else pk[0]) * (1.0 - MOTION_FADE * t / ahead))
                         inner = inner | ik
+                        if band is not None:
+                            band = band | _mob_cost(X - (mx + mvel[0] * t), Y - (my + mvel[1] * t), face, cone_on, mnear,
+                                                    msoft, cone, msight)[1]
                     parts = [best]
-                # (its ring's sum, then its sight's - added one by one as they always were: the same costs to the last bit)
+                # (its ring's sum, then its sight's - added one by one as they always were: the same costs to the last bit.
+                # Dearer - escapes and waits taking turns - only inside its real ring and sight: its soft edge as ever, so
+                # the cheapest line isn't pushed sideways toward a neighbour)
                 for p in parts:
-                    cost[sj, si] = cost[sj, si] + p
+                    cost[sj, si] = cost[sj, si] + (np.where(inner, p * dear, p) if dear != 1.0 else p)
                 self.mob_mask[sj, si] |= inner
                 if m[7]:
                     walls.append((mx, my, mob_reach(m, mob_near, sight)))
+                if mobsum is not None:
+                    own = sum(parts)
+                    mobsum[sj, si] += own
+                    if band is not None:
+                        held.append((sj, si, band & ~inner, own, dear))
+            # held: HOLD_MARGIN outside its real ring and sight a little dearer (HOLD_COST - a soft band, not a ring) -
+            # the next routes go round it wider where there's room; only on squares nearer its reach than any other
+            # mob's (its own costs there more than the others' together) and in no other's real ring or sight (the
+            # mask, every mob's by now) - so it never pushes a route past the middle toward a neighbour's ring. Not
+            # wherever another's costs reach at all: at mobradius 1080 every soft edge reaches 1300, and that left
+            # nothing of the band in a pack - where the escapes took turns (2026-11-28)
+            for sj, si, ring, own, dear in held:
+                mine = ring & ~self.mob_mask[sj, si] & (mobsum[sj, si] - own < own)
+                cost[sj, si] = cost[sj, si] + np.where(mine, HOLD_COST * dear, 0.0)
             # a line of mobs: the gaps narrower than PASS_GAP between them closed - one wall (not when the window
             # couldn't take the line in: as before, through its gaps)
             if PASS_GAP > 0 and len(walls) >= 2 and not self.note:
@@ -1329,8 +1439,11 @@ class Planner:
                 break
         return 1 if f.seen(prev, aim, mask, rem) else 0
 
-    def __init__(self, log=print, game_dir=''):
+    def __init__(self, log=print, game_dir='', geo_from=None, zones_kept=None):
         self.log, self.game_dir = log, game_dir
+        # (geo_from: another planner - or a callable giving it - whose zones read are borrowed, not read again: the map's
+        # own planner takes the walker's; zones_kept: how many it keeps of its own)
+        self.geo_from, self.zones_kept = geo_from, zones_kept
         self.zones = collections.OrderedDict()
         self.field = None
         self.want = None
@@ -1350,16 +1463,39 @@ class Planner:
         self.dwait = None                    # waiting for another player's battle on the way: {'key', 'waited', 'last'}
         self.duel_ignored = {}               # battles waited for too long: key -> when (not waited for for DUEL_IGNORE)
         self._note_said = ''                 # (the field's note last logged)
+        # mobs whose escape is held (_held): gid -> {'name', 'esc': when last got out of it, 'out': when the wizard was
+        # first out of its reach after that (None: still in it), 'wait': when last waited for on the way, 'alt': till
+        # when escapes and waits for it took turns (dearer), 'seen': when last among the mobs}
+        self.held = {}
+        self._held_said = {}                 # (gid, what) -> when its hold was last logged
 
     # ---- the background thread
+    def _borrowed(self, zone):
+        """the zone's ZoneGeo as geo_from's planner has it read (None: not read there, or no geo_from) - shared, not read
+        again; only looked at, never changed"""
+        other = self.geo_from
+        try:
+            other = other() if callable(other) else other
+            zones = getattr(other, 'zones', None) if other is not None and other is not self else None
+            return zones.get(zone) if zones is not None else None
+        except Exception:  # noqa: BLE001 - read here, as before
+            return None
+
     def _geo(self, zone):
         g = self.zones.get(zone)
+        if self.geo_from is not None:
+            # (the other's read: taken - also in place of one read here before the other had it, so it's held once)
+            b = self._borrowed(zone)
+            if b is not None and b is not g:
+                g = self.zones[zone] = b
+                while len(self.zones) > max(1, ZONES_KEPT if self.zones_kept is None else self.zones_kept):
+                    self.zones.popitem(last=False)
         if g is None:
             t0 = time.perf_counter()
             g = self.zones[zone] = ZoneGeo(zone, self.game_dir)
             self.log(f'route: zone {zone} read in {(time.perf_counter() - t0) * 1000:.0f} ms'
                      f' ({len(g.floor)} floor triangles, {len(g.boxes)} boxes, {len(g.round)} round obstacles)' + (f' - {g.why}' if g.why else ''))
-            while len(self.zones) > ZONES_KEPT:
+            while len(self.zones) > max(1, ZONES_KEPT if self.zones_kept is None else self.zones_kept):
                 self.zones.popitem(last=False)
         self.zones.move_to_end(zone)
         return g
@@ -1566,8 +1702,8 @@ class Planner:
         t = time.time() if now is None else now
         for m in here:
             q = Planner._match(f.mobs, m)
-            # (come or gone; started or stopped walking; its sight or its gaps given up)
-            if q is None or (m[5] is None) != (q[5] is None) or m[4] != q[4] or m[7] != q[7]:
+            # (come or gone; started or stopped walking; its sight or its gaps given up; held wider or dearer, or not)
+            if q is None or (m[5] is None) != (q[5] is None) or m[4] != q[4] or m[7] != q[7] or m[8:10] != q[8:10]:
                 return True
             if q[5] is None:
                 if math.hypot(m[0] - q[0], m[1] - q[1]) > MOB_MOVED:
@@ -1620,6 +1756,127 @@ class Planner:
             out.append(dict(m, sees=False, walls=False) if kind == 'cone' else dict(m, walls=False) if kind == 'gap' else m)
         return out
 
+    # ---- the escape held: a mob just got out of the reach of planned round wider for a moment
+    def _held(self, mobs, now):
+        """mobs (dicts) with the holds on them: one the wizard got out of the reach of, till HOLD_S after he's out of
+        it, planned round HOLD_MARGIN wider ('hold'); one whose escapes and waits took turns, for HOLD_TURNS_S, wider and
+        HOLD_DEAR times dearer ('dear') too - so the next routes go round it, not back into its reach. The holds over
+        forgotten. No hold: the mobs as they are"""
+        for gid, h in list(self.held.items()):
+            if (not self._holding(h, now) or now - h['seen'] > HOLD_S) and now - max(h['esc'], h['wait']) > HOLD_TURNS_S:
+                self.held.pop(gid, None)
+        if not self.held or not mobs:
+            return mobs
+        out = []
+        for m in mobs:
+            h = self.held.get(m.get('gid'))
+            if h is None:
+                out.append(m)
+                continue
+            h['seen'] = now
+            turns = h['alt'] > now
+            if turns or self._holding(h, now):
+                out.append(dict(m, hold=HOLD_MARGIN, dear=HOLD_DEAR if turns else 1.0))
+            else:
+                out.append(m)
+        return out
+
+    @staticmethod
+    def _holding(h, now):
+        """a hold h is on: escapes and waits taking turns, or got out of its reach and not yet HOLD_S out of it (still
+        in it: no longer than HOLD_TURNS_S - the asks that would say he's out may have stopped)"""
+        if h['alt'] > now:
+            return True
+        if not h['esc']:
+            return False
+        return now - h['esc'] <= HOLD_TURNS_S if h['out'] is None else now - h['out'] <= HOLD_S
+
+    def _hold_entry(self, m, now):
+        gid = m.get('gid')
+        if gid is None:
+            return None, None
+        h = self.held.get(gid)
+        if h is None:
+            h = self.held[gid] = {'name': m.get('name') or 'a mob', 'esc': 0.0, 'out': None, 'wait': 0.0, 'alt': 0.0,
+                                  'seen': now}
+        return gid, h
+
+    def _hold_say(self, gid, what, text, now):
+        """text logged - at most once per HOLD_SAID for this mob and what"""
+        if now - self._held_said.get((gid, what), -1e9) >= HOLD_SAID:
+            self._held_said[(gid, what)] = now
+            for k in [k for k, at in list(self._held_said.items()) if now - at > 2 * HOLD_SAID]:
+                self._held_said.pop(k, None)
+            self.log(text)
+
+    def _hold_escape(self, m, now):
+        """getting out of mob m's reach (this ask's escape): its hold begins again - and, waited for lately, the two take
+        turns"""
+        gid, h = self._hold_entry(m, now)
+        if h is None:
+            return
+        if not self._holding(h, now):
+            self._hold_say(gid, 'hold', f"route: getting out of {h['name']}'s reach - planning round it {HOLD_MARGIN:.0f} "
+                                        f"wider till {HOLD_S:.0f} s after it (not straight back in)", now)
+        h['esc'], h['out'], h['seen'] = now, None, now
+        if h['wait'] and now - h['wait'] <= HOLD_TURNS_S:
+            self._hold_turns(gid, h, now)
+
+    def _hold_wait(self, m, now):
+        """waiting for mob m on the way (this ask's mob wait): got out of its reach lately, the two take turns"""
+        gid, h = self._hold_entry(m, now)
+        if h is None:
+            return
+        h['wait'], h['seen'] = now, now
+        if h['esc'] and now - h['esc'] <= HOLD_TURNS_S:
+            self._hold_turns(gid, h, now)
+
+    def _hold_turns(self, gid, h, now):
+        if h['alt'] <= now:
+            self._hold_say(gid, 'turns', f"route: getting out of {h['name']}'s reach and waiting for it take turns - its "
+                                         f"reach {HOLD_DEAR:g} times dearer and {HOLD_MARGIN:.0f} wider for "
+                                         f"{HOLD_TURNS_S:.0f} s (a way round it taken where there is one)", now)
+        h['alt'] = now + HOLD_TURNS_S
+
+    def _held_out(self, f, pos, mobs, mob_near, cone, now, escaping=None):
+        """the held mobs the wizard is out of the reach of now (its real reach - mob_near round it, its sight not
+        behind a wall): their HOLD_S begins; escaping: the gid escaped from this ask (still in it)"""
+        if not self.held:
+            return
+        by_gid = {m.get('gid'): m for m in mobs or ()}
+        for gid, h in list(self.held.items()):
+            if not h['esc'] or h['out'] is not None or gid == escaping:
+                continue
+            m = by_gid.get(gid)
+            inside = m is not None and abs(m['pos'][2] - pos[2]) <= FLOOR_BAND and (
+                math.hypot(m['pos'][0] - pos[0], m['pos'][1] - pos[1]) <= mob_near
+                or (self._in_cone(m, pos, cone) and (f is None or f.sees(m, pos))))
+            if not inside:
+                h['out'] = now
+
+    def straighten(self, pts, zone=None):
+        """the route pts [(x, y), ...] drawn as the wizard walks it (the map's green line, the walker's off): from each
+        point kept, straight on to the farthest of the next ones in a row it can see (Field.seen: no wall's grown square,
+        no ledge, no mob's ring or sight he isn't in - the aim's look) - the grid's staircase and the corners it rounds
+        dropped. As they are with no field for zone"""
+        pts = [tuple(p[:2]) for p in pts or ()]
+        f = self.field
+        if f is None or len(pts) < 3 or (zone is not None and getattr(f, 'zone', None) != zone):
+            return pts
+        j0, i0 = f.cell(pts[0])
+        mm = getattr(f, 'mob_mask', None)
+        inside = f.inside(j0, i0)
+        mask = f.blocked | mm if (mm is not None and mm.any() and not (inside and mm[j0, i0])) else f.blocked
+        skip = CLEAR if inside and mask[j0, i0] else 0.0
+        out, a = [pts[0]], 0
+        while a < len(pts) - 1:
+            k = a + 1
+            while k + 1 < len(pts) and f.seen(pts[a], pts[k + 1], mask, skip if a == 0 else 0.0):
+                k += 1
+            out.append(pts[k])
+            a = k
+        return out
+
     @staticmethod
     def _duel_key(d):
         """a battle's key for its wait and its giving up: its gid, else where it is (to 100 units)"""
@@ -1644,7 +1901,11 @@ class Planner:
         for key in [k for k, at in list(self.duel_ignored.items()) if now - at > DUEL_IGNORE]:
             self.duel_ignored.pop(key, None)
         mobs = self._given_up(mobs)
-        mob_pts = [tuple(m['pos'][:3]) + (m.get('yaw'), m.get('sees', True), _vel(m), m.get('gid'), m.get('walls', True))
+        # (one just got out of the reach of: planned round wider for a moment - and dearer while escapes and waits for it
+        # take turns - its real reach still the one escaped and waited for)
+        mobs = self._held(mobs, now)
+        mob_pts = [tuple(m['pos'][:3]) + (m.get('yaw'), m.get('sees', True), _vel(m), m.get('gid'), m.get('walls', True),
+                                          m.get('hold', 0.0), m.get('dear', 1.0))
                    for m in mobs]
         duels = list(duels or ())
         duel_pts = [_duel_tuple(d) for d in duels]
@@ -1782,6 +2043,9 @@ class Planner:
             if esc[0] == 'spot':
                 out['aim'], out['route'] = esc[2], [(pos[0], pos[1]), esc[2]]
                 self.last = (time.time(), zone, out['route'], esc[2])
+            self._hold_escape(esc[1], now)
+        # (the escapes held: the wizard out of a held mob's reach now - its HOLD_S begins)
+        self._held_out(f, pos, mobs, mob_near, cone, now, esc[1].get('gid') if escaping else None)
         # a mob on the way the route can't go round: wait for it to move off - one wait however mobs take turns being
         # the one in the way (asks less than 2 s apart), given up as a whole after MOB_GIVEUP. (Not cleared while a
         # new field is being worked out for mobs that moved: only a field that knows where they are clears it)
@@ -1831,6 +2095,7 @@ class Planner:
                         self.log(f"route: {blocker.get('name') or 'a mob'} has stood on the way for {MOB_GIVEUP:.0f} s - walking on past it")
                 else:
                     out['mob'], out['mob_at'], out['mob_name'] = w['waited'], tuple(blocker['pos'][:2]), blocker.get('name') or ''
+                    self._hold_wait(blocker, now)
         # another player's battle on the way the route can't go round: wait for it to end - given up after DUEL_GIVEUP
         # (walked past, round its edge where there's room); not while getting out of a mob's reach
         live = [d for d in duels if self._duel_key(d) not in self.duel_ignored]

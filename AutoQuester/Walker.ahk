@@ -19,6 +19,21 @@ global ArriveDist, TurnRate, AheadAngle, TurnInPlace, StuckTime, UnstickTries, U
 global SpotTurnMem, ArcBlind, AheadMem, TurnRadius, WkWalkSpeed, WkWUpAt, WkMet, WkMetAt
 ;(the last walking-speed readings the turning circle's worked out from - at 1x only)
 global WkWalkSamples
+;(v2-only - the port tools don't know them: set in WalkerInit, blank in WalkerBlank)
+;What the walker's doing now, sent on each ask of the game's memory (Vision.ahk NavRead's &mode= - the helper's map and its
+;walk_steps.log say it): route (on the route round walls), blind (by the game's memory straight at where the arrow points - no
+;route), arrow (the arrow on screen), straight (the last stretch walked straight - the approach, a push into the goal), mobwait,
+;escape (out of a mob's reach), unstuck (getting round an obstacle), own (AutoFarmer's own walks - WalkModeOwn); "" not walking
+;(WalkModeNow). When an own walk last said so
+global WkMode, WkModeOwnAt
+;When the last usable reading of the game's memory came (WalkNav - or WalkNavFresh's, asked again right before a turn)
+global WkNavReadAt
+;The A/D turn rate measured (NavTurn's turned over its time - WalkTurnRateLearn, eased into TurnRate): the turns it's from this
+;run; the rate as last kept in resources\nav_calibration.txt (turnrate: - "" none kept)
+global WkTurnRateN, WkTurnRateSaved
+;How long after A/D goes down the wizard starts turning (ms at 1x - NavTurn's looks, WalkTurnRateLearn; 0 till measured): TurnRate is
+;the slope once he's turning, so a timed press holds the key this much longer as well
+global WkTurnDelay
 ;Arriving at the closest approach: the nearest the game's memory had it to this goal, and the goal that's for
 global WkPassMin, WkPassKey, WkPassAt
 ;The "Press X ..." prompt's verb last read ("Talk", "Collect", "Interact", "Use"... - "" none)
@@ -241,6 +256,7 @@ WalkerInit(prefix := "AutoQuester")
 	global WkLostKind, WkLostWhy, WkLostTries, WkLostBad, WkLostDist, WkLostLeft, WkLostZone, WkLostGoal, WkLostTryMs, WkBadN, LostGap ; (v2-only: the port tools don't know them)
 	global WkLostEndAt, WkSigilGoal ; (v2-only: the port tools don't know them)
 	global WkYouAt, WkSigilYou ; (v2-only: the port tools don't know them)
+	global WkMode, WkModeOwnAt, WkNavReadAt, WkTurnRateN ; (v2-only: the port tools don't know them)
 	;---- Settings ----
 	ArriveDist := 15     ;stop when the distance on the arrow is this or less (walks again when a new goal appears)
 	ArriveUnits := 150   ;...by the game's memory (when it can be used): this many game units from the goal - the
@@ -255,7 +271,8 @@ WalkerInit(prefix := "AutoQuester")
 	TalkXReach := 185    ;...X again from this close, else walked up first - 185 the furthest off an X talked; the approach
 	                     ;stopped short (past it, off to the side, the time up): X from 40 closer (read on the move, it drifts on)
 	TalkReach := 700     ;...a prompt this close to the goal is the goal's (a talk goal's: its NPC's name too)
-	TurnRate := 0.15     ;degrees the wizard turns per ms of holding A/D (measured: 22.5 degrees per 150 ms)
+	TurnRate := 0.15     ;degrees the wizard turns per ms of holding A/D (measured: 22.5 degrees per 150 ms) - till the memory
+	                     ;turns measure it (WalkTurnRateLearn: 0.08-0.25, eased; kept as turnrate: in nav_calibration.txt)
 	TurnSettle := 500    ;ms the camera takes to catch up after a turn: don't steer on the arrow before then
 	AheadAngle := 12     ;arrow within this many degrees of straight ahead: just walk
 	AheadMem := 6        ;...steering by the game's memory (it knows the facing at once): this many
@@ -348,7 +365,8 @@ WalkerInit(prefix := "AutoQuester")
 	WkLostOn := 0, WkLostMs := 0, WkLostAt := 0, WkLostKind := "", WkLostWhy := "", WkLostTries := 0, WkLostBad := 0
 	WkLostDist := "", WkLostLeft := "", WkLostZone := "", WkLostGoal := "", WkLostTryMs := 0, WkLostEndAt := 0, WkBadN := 0
 	WkWalkSpeed := "", WkWalkSamples := [], WkWUpAt := 0, WkFrontLook := 0, WkMetAt := A_TickCount
-	WkMet := V1Obj({wms: 0, wfrom: 0, stops: 0, spot: 0, walkturns: 0, keys: 0, act: 0, last: 0, mturns: 0})
+	WkMet := V1Obj({wms: 0, wfrom: 0, stops: 0, spot: 0, walkturns: 0, keys: 0, act: 0, last: 0, mturns: 0, offs: [], ages: [], fresh: 0})
+	WkMode := "", WkModeOwnAt := 0, WkNavReadAt := 0, WkTurnRateN := 0
 	WkPassMin := "", WkPassKey := ""
 	WkPromptSkip := V1Obj(), WkPreXText := "", WkQmLooked := V1Obj(), WkQmTalked := V1Obj()
 	WkNavJump := "", WkNavJumpAt := "", WkJumpKey := "", WkJumpStuck := 0, WkJumpPushUntil := 0
@@ -435,6 +453,10 @@ WalkStep()
 	global WkBackOutStill, WkBackOutX, WkBackOutY, WkSpotTurn, WkBlindAt, WkBlindMob, WkFroStuck, WkStill, WkSnapPrev ; (v1 globals it sets)
 	global WkStuckNearDone, WkSide ; (v1 globals it sets)
 	global WkYouAt ; (sets)
+	global WkMode ; (sets)
+	;(the last stuck try that made no move - the helper's answer another kind after the back-up: Unstick's "changed" - and when:
+	;one within 10 s of it is the second in a row)
+	static usChanged := 0, usChangedAt := 0
 	;(you seen at the keys or mouse in the last step: a new step's its own - the main loop, AutoQuester's WalkLoop, waited for you)
 	WkYouAt := 0
 	;(stood still 1.5 s - the walker's own short stops keep the speed: back to 1x; the minute's line)
@@ -579,6 +601,9 @@ WalkStep()
 	;it: the arrow, as before
 	fair := seen && !moved && score >= 0.8
 	WalkNav(fair && A_TickCount - WkTurnAt > WalkSettle() + 150 ? h : "", fair ? dist : "")
+	;(held still for the new zone's mobs - below: not walking, for the helper's map - WalkModeNow)
+	if (WkMobHold)
+		WkMode := ""
 	;(...the verdict just come with this reading: this step's arrow left out too)
 	if (seen && WkNavNoPlace)
 		seen := false, moved := false, h := "", dist := ""
@@ -1224,6 +1249,7 @@ WalkStep()
 			WkGoneSpaces += 1, WkSpaceAt := A_TickCount
 			}
 		SetStatus("waiting - no quest arrow on screen (battle, loading or dialogue?)")
+		WkMode := ""
 		WkBestDist := "", WkRouteBest := "", WkBestTime := A_TickCount, WkLastRead := A_TickCount, WkTries := 0
 		Sleep(300)
 		return true
@@ -1327,14 +1353,19 @@ WalkStep()
 			WkMobLogged := WkNavMobName, WalkLog("a mob on the way (" WkNavMobName ") and no way round it - waiting for it to move off")
 		if (KeysDown || HeldW)
 			ReleaseKeys(true)
+		WkMode := "mobwait"
 		WkBestTime := A_TickCount, WkLastRead := A_TickCount, WkTries := 0
 		SetStatus("waiting - a mob on the way (" WkNavMobName (WkNavMob != "" ? ", " WkNavMob " s" : "") ")")
 		Sleep(300)
 		return true
 		}
 	;Another player's battle on the way that the route can't go round (duelavoid): stand still till it ends - WalkDuelWait
+	;(a wait on the way, as a mob's - the map's mode)
 	if (WalkDuelWait())
+		{
+		WkMode := "mobwait"
 		return true
+		}
 	;A party's leader (AutoFarmer's Party.ahk): it waits while a follower is far, in another zone or not ready - walking,
 	;not mid-talk or mid-push, and never inside a mob's reach (getting out of it first)
 	if ((WkArrived = 0 || WkArrived = 1) && A_TickCount - WkNavEscAt > 1500 && WkNavMob = "" && V1IsFunc("PartyHoldWhy"))
@@ -1344,6 +1375,7 @@ WalkStep()
 			{
 			if (KeysDown || HeldW)
 				ReleaseKeys(true)
+			WkMode := ""
 			WkBestTime := A_TickCount, WkLastRead := A_TickCount, WkTries := 0
 			SetStatus("party: waiting - " pWhy)
 			Sleep(300)
@@ -1362,12 +1394,14 @@ WalkStep()
 		if (A_TickCount < WkJumpPushUntil)
 			{
 			HoldW(1)
+			WkMode := "route"
 			SetStatus("walking on into a teleport on the game's path")
 			Sleep(50)
 			return true
 			}
 		if (KeysDown || HeldW)
 			ReleaseKeys()
+		WkMode := ""
 		WkBestTime := A_TickCount, WkLastRead := A_TickCount, WkTries := 0
 		SetStatus("at a teleport - waiting for it to take the wizard (" WkNavJump " s)")
 		Sleep(300)
@@ -1566,6 +1600,21 @@ WalkStep()
 		}
 	else
 		WkPrevMovedH := ""
+	;(steering by the game's memory with this step's reading a moment old - the talk prompt's look (its OCR), the dialogue and
+	;window checks ran since it: its place read again right before the turn's decided (WalkNavFresh) - each 100 ms of it is ~90
+	;units walked at 1x, and a step a second old had the aim behind the wizard. The answer another kind now - a mob on the way, a
+	;teleport, the route come or gone: the next step's own reading decides)
+	if (WkNavUse && A_TickCount - WkNavReadAt > 100)
+		{
+		wsFresh := WalkNavFresh()
+		if (wsFresh = 2)
+			return Walking ? true : false
+		if (wsFresh = 1)
+			h := WkNavH, WkMet.fresh := V1N(WkMet.fresh) + 1
+		}
+	;(how old the reading steered by is, the turn decided now - the minute's line)
+	if (WkNavUse)
+		WalkMetAdd("ages", A_TickCount - WkNavReadAt)
 	;After getting round an obstacle, keep aiming a bit off to that side for a while
 	steer := h
 	if (A_TickCount < WkBiasUntil)
@@ -1576,6 +1625,10 @@ WalkStep()
 	;(getting out of a mob's reach or sight: standing still turning in it is how it catches the wizard (the logs) - the way
 	;out behind: backed straight out, a moment at a time; else turned walking on)
 	escaping := (WkNavUse || WkNavByArrow) && IsObject(WkNavObj) && WkNavObj.escape != "" && (WkNavOk || A_TickCount - WkNavEscAt < 1500)
+	;(what it's doing from here - the helper's map and step log, WalkModeNow: aiming off after an unstick try is still getting round
+	;the obstacle; the route's offset on the arrow on screen still the route)
+	WkMode := escaping ? "escape" : (A_TickCount < WkBiasUntil && IsObject(WkEsc)) ? "unstuck"
+		: ((WkNavUse && WkNavRouted) || WkNavByArrow) ? "route" : WkNavUse ? "blind" : "arrow"
 	;(going to and fro - what it steers at flipping end for end: WalkFroNote - the course held, small corrections only;
 	;the stuck watch below goes on counting meanwhile)
 	;(v1: WkFroUntil blank till the first to-and-fro - a number < blank compared as text, false)
@@ -1678,6 +1731,7 @@ WalkStep()
 			{
 			if (KeysDown || HeldW)
 				ReleaseKeys(true)
+			WkMode := "mobwait"
 			;(the wait puts the stuck watch off - a to-and-fro taken as stuck in this step too: WkFroStuck is this step's only)
 			WkBestTime := A_TickCount, WkLastRead := A_TickCount, WkFroStuck := 0
 			SetStatus("waiting - " WkNavObj.blindahead " ahead on the arrow's way (no route to keep to)")
@@ -1834,11 +1888,39 @@ WalkStep()
 		;(a stuck episode begins - its time lost from when it last got closer: the stall before this first try -, or goes on; the
 		;route's way left only when steering on it - onRoute isn't set this step with no distance read)
 		WalkLostTry(stuckWhy, Min(A_TickCount - WkBestTime, MovingStuckTime + 5000), stuckAt, (WkNavUse && WkNavRouted && WkNavLeft != "") ? WkNavLeft : "")
-		WalkLog("stuck at distance " (nowAt = "" ? "?" : nowAt) " (" stuckWhy "): try " WkTries + 1 " - back up, turn " UnstickTurn " degrees " (side > 0 ? "right" : "left") ", walk " walkMs " ms" (fromMem ? " (the way that worked here before)" : "") WalkMoveSay())
-		Unstick(side, walkMs)
-		WkEsc := V1Obj({zone: zone, dist: stuckAt, side: side, walkMs: walkMs, mem: fromMem, at: A_TickCount})
-		WkBias := UnstickBias * side, WkBiasUntil := A_TickCount + BiasTime
-		WkSide := -side, WkTries += 1
+		;(the route's way known - this step's reading, the helper's side: which side of the line to its aim the route bends to,
+		;L / R - after the back-up turned toward the aim on that side and a shorter walk; the blind turn when it says none, or that
+		;walk doesn't take him anywhere - Unstick. The first try at an obstacle only: the route doesn't change between tries (what
+		;the zone's files don't have - an NPC, another player, a door - it goes straight through), so the tries after it are the
+		;blind ones, the other side first and walking further each time. A way remembered as working here goes first - fromMem)
+		usRoute := (WkTries = 0 && !fromMem && WkNavUse && WkNavRouted && IsObject(WkNavObj) && A_TickCount - WkNavReadAt < 1500) ? WkNavObj.side : ""
+		usRoute := (usRoute = "L" || usRoute = "R") ? usRoute : ""
+		;(its side in the turns' way - the helper's before WkNavSign turns it round, as Unstick)
+		usRouteS := usRoute = "" ? 0 : (usRoute = "R" ? 1 : -1) * WkNavSign
+		WalkLog("stuck at distance " (nowAt = "" ? "?" : nowAt) " (" stuckWhy "): try " WkTries + 1 " - back up, "
+			. (usRoute != "" ? "turn toward the route's aim on its " (usRouteS > 0 ? "right" : "left") " (the way it goes) and walk a little - else " : "")
+			. "turn " UnstickTurn " degrees " (side > 0 ? "right" : "left") ", walk " walkMs " ms" (fromMem ? " (the way that worked here before)" : "") WalkMoveSay())
+		usHow := Unstick(side, walkMs, usRoute)
+		;(no move made - the answer another kind after the back-up (a mob on the way, the route come or gone): not a try, no
+		;side kept or leant to - the next step's reading decides; the second running (within 10 s - not one of an earlier stuck)
+		;counted after all, not backing up for good)
+		if (usHow = "changed" && !(usChanged && A_TickCount - usChangedAt < 10000))
+			{
+			usChanged := 1, usChangedAt := A_TickCount
+			WalkLog("stuck: the helper's answer changed after the back-up - no move made, not counted as a try")
+			}
+		else
+			{
+			usChanged := 0
+			;(the side it went: the route's when that move was made - not remembered as a way round here, the route knows the walls;
+			;the next try the other side of it. No move made ("changed" counted): nothing to remember or to mark bad either, as
+			;the aimed one)
+			usSide := usHow = "aimed" ? (usRoute = "R" ? 1 : -1) * WkNavSign : side
+			usOwn := usHow != "aimed" && usHow != "changed"
+			WkEsc := V1Obj({zone: usOwn ? zone : "", dist: stuckAt, side: usSide, walkMs: walkMs, mem: fromMem && usOwn, at: A_TickCount})
+			WkBias := UnstickBias * usSide, WkBiasUntil := A_TickCount + BiasTime
+			WkSide := -usSide, WkTries += 1
+			}
 		WkBestTime := A_TickCount, WkLastRead := A_TickCount, WkStill := 0, WkSnapPrev := ""
 		;(the back-up, the turn and the walk along it are the bot's own: not the wizard walking on - the watch starts over)
 		WalkMoveReset()
@@ -2991,6 +3073,9 @@ WalkRouteRound(r)
 WalkApproachStep(gn, dist)
 	{
 	global WkBestTime, WkLastRead, WkTries, WkApTries, WkApOffUntil ; (v1 globals it sets)
+	global WkMode ; (sets)
+	;(the last stretch walked straight - the map's mode)
+	WkMode := "straight"
 	if (WkDlgEndAt && A_TickCount - WkDlgEndAt < 1500)
 		{
 		if (KeysDown || HeldW)
@@ -4244,7 +4329,8 @@ Turn(h)
 		return
 		}
 	key := h < 0 ? "a" : "d"
-	ms := Round(Abs(h) / (TurnRate * SpeedNow))
+	;(TurnRate's the slope once he's turning: the game's start after the key goes down on top - WkTurnDelay)
+	ms := Round(Abs(h) / (TurnRate * SpeedNow) + V1N(WkTurnDelay) / SpeedNow)
 	ms := ms < 30 ? 30 : ms > 800 ? 800 : ms
 	;(the game's memory readable this step but its heading's sign not checked yet - or checked, but not steered by
 	;since: a turn froze by a battle starting - the wizard's facing before and after this turn checks it: see the end)
@@ -4281,23 +4367,88 @@ Turn(h)
 		}
 	}
 
-;Back up, turn UnstickTurn degrees to one side and walk along the obstacle for walkMs
-Unstick(side, walkMs)
+;Back up, turn UnstickTurn degrees to one side and walk along the obstacle for walkMs. The route's way known (routeSide L / R:
+;the side of the line to its aim the route bends to, the helper's): after the back-up turned toward the aim on that side and a
+;shorter walk instead (WalkUnstickAimed) - the blind turn as before when it says none, or that walk didn't take him anywhere.
+;"aimed" / "blind" the move made, "" none (the bot off, you, the game behind), "changed" none either - the answer another kind now
+;after the back-up (a mob on the way, the route come or gone): the next step's
+Unstick(side, walkMs, routeSide := "")
 	{
 	global WkSpeedHold ; (v1 globals it sets)
+	global WkMode ; (sets)
+	WkMode := "unstuck"
 	;(at normal speed - backing up, turning and walking off as measured - and for a few seconds after)
 	WkSpeedHold := A_TickCount + walkMs + 1500
 	SpeedSet(0, "getting round an obstacle")
 	BackUp(BackupTime)
 	;(the bot off meanwhile too - F6: no turn or walk after it - WalkMayPress)
 	if (!WalkMayPress())
-		return
-	Turn(UnstickTurn * side)
+		return ""
+	usTurned := 0
+	if (routeSide = "L" || routeSide = "R")
+		{
+		;(the helper's side is the heading's own before WkNavSign turns it round - in the turns' way with it, as WkNavH)
+		usTurned := WalkUnstickAimed((routeSide = "R" ? 1 : -1) * WkNavSign, walkMs)
+		;(that walk didn't take him anywhere - W let go there: the blind turn from the way he faced after the back-up, on the spot
+		;as before; no aim read, nothing done: as before)
+		if (!IsNumber(usTurned))
+			return usTurned
+		}
+	Turn(ArrowWrap(UnstickTurn * side - usTurned))
 	if (!WalkMayPress())
-		return
+		return ""
 	WkSpeedHold := A_TickCount + walkMs + 1500
 	HoldW(1)
 	HoldFor(walkMs)
+	return "blind"
+	}
+
+;Stuck with the route's way known (Unstick, after its back-up): the wizard's place and the aim read again (WalkNavFresh), turned
+;toward the aim 45 degrees on the side s the route bends to (+1 right, -1 left) - along the obstacle the way the route goes, not 75
+;degrees blind - and walked a shorter while (half the blind walk and 400 ms, 1.5 s at most). "aimed": it took him on (or that
+;can't be read after); "": stopped - the bot off, you, the game behind; "changed": the answer another kind now (a mob on the way,
+;a teleport, the route come or gone: the next step's); else the degrees it turned before a walk that didn't take him 120 units
+;(or 30% of its walking) - 0 with no aim read: Unstick's blind turn from the way he faced before it
+WalkUnstickAimed(s, walkMs)
+	{
+	global WkSpeedHold, NavWait, NavWaitUntil, NavWhy ; (sets)
+	uaFresh := WalkNavFresh()
+	if (uaFresh = 2)
+		return "changed"
+	if (uaFresh != 1 || !WkNavRouted || WkNavH = "" || !IsObject(WkNavObj) || WkNavObj.x = "" || WkNavObj.y = "")
+		return 0
+	uaTurn := ArrowWrap(WkNavH + s * 45)
+	if (Abs(uaTurn) >= 3)
+		Turn(uaTurn)
+	if (!WalkMayPress())
+		return ""
+	;(where the walk starts - read after the turn: the back-up by the mouse ends running, and the ground the turn covered isn't
+	;the walk's; the walker's own wait after a miss put back, as WalkApproachLook)
+	uaWait := NavWait, uaUntil := NavWaitUntil, uaWhy := NavWhy
+	uaFrom := %"NavRead"%.Call(120)
+	NavWait := uaWait, NavWaitUntil := uaUntil, NavWhy := uaWhy
+	uaFromX := (IsObject(uaFrom) && uaFrom.x != "" && uaFrom.y != "") ? uaFrom.x : ""
+	uaFromY := uaFromX != "" ? uaFrom.y : ""
+	uaMs := Min(1500, Round(walkMs / 2) + 400)
+	WkSpeedHold := A_TickCount + uaMs + 1500
+	HoldW(1)
+	;(let go for you, F6, the game behind - HoldFor: nothing more)
+	if (!HoldFor(uaMs))
+		return ""
+	;(did it take him anywhere - its place read again)
+	uaWait := NavWait, uaUntil := NavWaitUntil, uaWhy := NavWhy
+	uaNav := %"NavRead"%.Call(120)
+	NavWait := uaWait, NavWaitUntil := uaUntil, NavWhy := uaWhy
+	if (uaFromX = "" || !IsObject(uaNav) || uaNav.x = "" || uaNav.y = "")
+		return "aimed"
+	uaMoved := Sqrt((uaNav.x - uaFromX) ** 2 + (uaNav.y - uaFromY) ** 2)
+	;(v1: WkWalkSpeed blank till it's measured - blank > 0.1 compared as text, false)
+	if (uaMoved >= Max(120, (V1Gt(WkWalkSpeed, 0.1) ? WkWalkSpeed : 0.9) * uaMs * 0.3))
+		return "aimed"
+	WalkLog("stuck: the walk toward the route's aim on its " (s > 0 ? "right" : "left") " went " Round(uaMoved) " units in " uaMs " ms - the blind " UnstickTurn "-degree turn after all")
+	;(W up: the blind turn's on the spot, as before)
+	HoldW(0)
+	return Abs(uaTurn) >= 3 ? uaTurn : 0
 	}
 
 ;Holds S for ms (W let go first). False if it didn't: walking off, Wizard101 not in front, or a mob's reach or sight
@@ -4387,7 +4538,8 @@ NavTurnOrKeys(h)
 	if ((WkNavUse || WkNavTrusted || WkNavChecked) && NavTurn(h))
 		return
 	key := h < 0 ? "a" : "d"
-	ms := Round(Abs(h) / (TurnRate * (SpeedNow ? SpeedNow : 1)))
+	;(the game's start after the key goes down on top, as Turn)
+	ms := Round((Abs(h) / TurnRate + V1N(WkTurnDelay)) / (SpeedNow ? SpeedNow : 1))
 	ms := ms < 30 ? 30 : ms > 800 ? 800 : ms
 	Critical()
 	if (!WalkMayPress())
@@ -4494,7 +4646,7 @@ WalkMetW(down)
 	{
 	global WkMet, WkWUpAt ; (v1 globals it sets)
 	if (!IsObject(WkMet))
-		WkMet := V1Obj({wms: 0, wfrom: 0, stops: 0, spot: 0, walkturns: 0, keys: 0, act: 0, last: 0, mturns: 0})
+		WkMet := V1Obj({wms: 0, wfrom: 0, stops: 0, spot: 0, walkturns: 0, keys: 0, act: 0, last: 0, mturns: 0, offs: [], ages: [], fresh: 0})
 	if (down)
 		WkMet.wfrom := A_TickCount
 	else
@@ -4520,13 +4672,111 @@ WalkMetrics()
 	if (A_TickCount - WkMetAt < 60000)
 		return
 	held := WkMet.wms + (WkMet.wfrom ? A_TickCount - WkMet.wfrom : 0)
+	;(how far off the route the wizard was - the helper's distance to the route he was given about 1.5 s before (straightened),
+	;each step's answer while on the route - not escapes or getting unstuck; how old the reading
+	;steered by was when the turn was decided, and how often it was read again for it - WalkNavFresh)
+	mtOff := "", mtAge := "", mtMost := 0
+	if (IsObject(WkMet.offs) && WkMet.offs.Length)
+		mtOff := ", off the route: median " Round(WalkListMid(WkMet.offs, &mtMost)) ", max " Round(mtMost)
+	if (IsObject(WkMet.ages) && WkMet.ages.Length)
+		mtAge := ", the place " Round(WalkListMid(WkMet.ages, &mtMost)) " ms old at the turn (max " Round(mtMost) ", read again " V1N(WkMet.fresh) " times)"
+	;(the A/D turn rate the turning circle's from - measured by the memory's turns, or the first guess)
+	mtRate := ", A/D " Round(TurnRate, 3) " degrees a ms" (V1N(WkTurnRateN) || WkTurnRateSaved != "" ? "" : " till it's measured")
 	if (held > 3000 && WkMet.act > 5000)
 		WalkLog("the last minute: W held " Min(100, Round(100 * held / WkMet.act)) "% of " Round(WkMet.act / 1000) " s out walking, " WkMet.stops " stops, " WkMet.spot " turns on the spot, " WkMet.walkturns " turns walking on (" (WkMet.mturns ? WkMet.mturns : 0) " by the mouse), " WkMet.keys " speed keys"
-			. (WkWalkSpeed != "" ? " (walks " Round(WkWalkSpeed * 1000) " a second at 1x, turning circle " Round(TurnRadius) ")" : " (turning circle " TurnRadius " till it's measured at 1x)"))
+			. (WkWalkSpeed != "" ? " (walks " Round(WkWalkSpeed * 1000) " a second at 1x, turning circle " Round(TurnRadius) mtRate ")" : " (turning circle " TurnRadius " till it's measured at 1x" mtRate ")")
+			. mtOff mtAge)
 	WkMet.wms := 0, WkMet.stops := 0, WkMet.spot := 0, WkMet.walkturns := 0, WkMet.keys := 0, WkMet.act := 0, WkMet.mturns := 0
+	WkMet.offs := [], WkMet.ages := [], WkMet.fresh := 0
 	if (WkMet.wfrom)
 		WkMet.wfrom := A_TickCount
 	WkMetAt := A_TickCount
+	}
+
+;One of this step's figures kept for the minute's line (WalkMetrics): key "offs" the wizard's distance off the route he was given
+;about 1.5 s before (the helper's, game units), "ages" how old the reading steered by was when the turn was decided (ms) - 600 a minute at most
+WalkMetAdd(key, v)
+	{
+	if (!IsObject(WkMet) || !V1IsNum(v))
+		return
+	if (!IsObject(WkMet[key]))
+		WkMet[key] := []
+	if (WkMet[key].Length < 600)
+		WkMet[key].Push(v)
+	}
+
+;The middle of a list of numbers (sorted as numbers - WalkMedian's one by one is slow for a minute's steps), the largest in most
+WalkListMid(list, &most)
+	{
+	lmText := ""
+	for each, lmV in list
+		lmText .= (lmText = "" ? "" : "`n") lmV
+	lmSorted := StrSplit(Sort(lmText, "N"), "`n")
+	n := lmSorted.Length
+	most := lmSorted[n] + 0
+	return Mod(n, 2) ? lmSorted[(n + 1) // 2] + 0 : (lmSorted[n // 2] + lmSorted[n // 2 + 1]) / 2
+	}
+
+;What the walker's doing, for the helper (Vision.ahk NavRead's &mode=: its map and walk_steps.log): "" while it isn't walking -
+;off, a battle, at a goal (waiting for the next, talking, a World Gate, a sigil, X pressed); pushing on into the goal walks
+;straight on into it; collecting walks to the goal's things its own way; an own walk of AutoFarmer's said in the last 3 s
+;(WalkModeOwn) over all of them; else WkMode, as the step last set it
+WalkModeNow()
+	{
+	if (WkModeOwnAt && A_TickCount - WkModeOwnAt < 3000)
+		return "own"
+	if (!Walking || inbattle)
+		return ""
+	if (WkArrived = 3)
+		return "straight"
+	if (WkArrived = 7)
+		return "own"
+	return WkArrived = 0 ? WkMode : ""
+	}
+
+;An own walk of AutoFarmer's going on (Dungeons, Party, Potions, Puzzle, Collect - to a spot of its own, the helper's /navto): said
+;at each of its route asks (Vision.ahk VisionGet, on every /navto), so the asks of the game's memory meanwhile go with mode own
+;(WalkModeNow - 3 s after the last)
+WalkModeOwn()
+	{
+	global WkModeOwnAt ; (sets)
+	WkModeOwnAt := A_TickCount
+	}
+
+;One A/D turn's rate by the game's memory (NavTurn: degrees turned from the first look that saw him turning to the last, over the
+;ms between - a plain one at 1x the way it said): eased into TurnRate (0.08-0.25 degrees a ms - the first few count more), which A/D's timed turns and the turning circle
+;the helper's arc look gets (TurnRadius - walking speed over turn rate) go by; kept in resources\nav_calibration.txt (turnrate:)
+;once it's moved 3% off what's kept, so the next run starts from it. One far off any turn at 1x - held part of the way, the game
+;sped up - is left out
+WalkTurnRateLearn(r, at := "", got := 0)
+	{
+	global TurnRate, TurnRadius, WkTurnRateN, WkTurnDelay ; (sets)
+	if (!V1IsNum(r) || r < 0.06 || r > 0.3)
+		return
+	;(nor one under half or over 1.6 times the rate so far - the game held him a moment, or it's still sped up: NavTurn's own check)
+	if (V1IsNum(TurnRate) && (r < TurnRate * 0.5 || r > TurnRate * 1.6))
+		return
+	trWas := TurnRate
+	trR := Min(0.25, Max(0.08, r))
+	WkTurnRateN := V1N(WkTurnRateN) + 1
+	TurnRate := Min(0.25, Max(0.08, V1IsNum(TurnRate) ? TurnRate + (trR - TurnRate) * (WkTurnRateN <= 5 ? 0.3 : 0.15) : trR))
+	;(how long after the key went down he started turning - this turn's slope back from the first look that saw him turning (at
+	;ms after the key, got degrees then): 0-150 ms, eased - the timed presses hold the key that much longer. Not kept: measured
+	;afresh each run)
+	if (V1IsNum(at))
+		{
+		trD := Min(150, Max(0, at - Abs(got) / r))
+		WkTurnDelay := WkTurnRateN <= 1 ? trD : V1N(WkTurnDelay) + (trD - V1N(WkTurnDelay)) * 0.3
+		}
+	;(v1: WkWalkSpeed blank till it's measured - blank > 0 compared as text, false: the circle's worked out once it is, WalkNav)
+	if (V1Gt(WkWalkSpeed, 0))
+		TurnRadius := Min(900, Max(60, WkWalkSpeed / (TurnRate * 0.0174533)))
+	if (WkTurnRateSaved = "" || Abs(TurnRate / WkTurnRateSaved - 1) > 0.03)
+		{
+		WalkLog("turn rate: A/D turns the wizard " Round(TurnRate, 3) " degrees a ms (this turn " Round(r, 3) ", " WkTurnRateN " measured this run; it was " Round(trWas, 3) ")"
+			. (V1Gt(WkWalkSpeed, 0) ? " - turning circle " Round(TurnRadius) : "") ", turning " Round(V1N(WkTurnDelay)) " ms after the key goes down - kept")
+		WalkNavSave()
+		}
 	}
 
 ;The wizard's turning circle for the helper's arc look (game units, a fifth more to be safe): the mouse's small one
@@ -6788,6 +7038,7 @@ WalkNav(hScr, dScr)
 	global WkProgBest, WkJumpKey, WkJumpStuck, WkNavMobName, WkNavMobAt, WkNavEscAt, WkNavPrev, WkWalkSamples, WkWalkSpeed ; (v1 globals it sets)
 	global TurnRadius ; (v1 globals it sets)
 	global WkMobHold, WkMobScanAsked, WkMobScanDone, WkMobKey, WkMobArriveAt, WkMobHeldFor ; (sets)
+	global WkNavReadAt ; (sets)
 	WkNavOk := 0, WkNavUse := 0, WkNavH := "", WkNavD := "", WkNavHops := "", WkNavRouted := 0, WkNavLeft := ""
 	WkNavJump := "", WkNavJumpAt := "", WkNavMob := "", WkNavRel := "", WkMobHold := 0
 	;(AutoQuester on its own has no vision helper - nor the mouse's turns: said once. In a battle there's nothing to
@@ -6803,6 +7054,7 @@ WalkNav(hScr, dScr)
 	;turned avoiding off for every mob - the map's rings went and the wizard walked into crabs it didn't need)
 	;(...and while using things, going to a place or talking to an NPC the game shows no way to: only a fight goal's collecting walks
 	;into mobs - WkCollect.kind)
+	;(WalkNavAvoid is the same, for WalkNavFresh's ask again)
 	avoidMobs := NavRoute && !(IsObject(Stats) && Stats.Has("mobavoid") && !Stats["mobavoid"])
 		&& !(WkArrived = 7 && !(IsObject(WkCollect) && WkCollect.kind != "" && WkCollect.kind != "fight"))
 	;(just into a zone - the game's log's loading screen over, or AutoFarmer's Reconnect back in the world after a relog or a
@@ -6826,6 +7078,8 @@ WalkNav(hScr, dScr)
 	if (msFresh)
 		WkMobScanAsked := msKey
 	nav := %"NavRead"%.Call(150, false, NavRoute, avoidMobs, WalkGoalLine, msFresh)
+	;(when it came - how old it is when a turn's decided: WalkStep reads it again right before one, WalkNavFresh)
+	navAt := A_TickCount
 	if (msOn && IsObject(nav) && nav.mobscan != "")
 		{
 		;(the log read every 250 ms meanwhile - its "Finished loading zone" seen at once)
@@ -6885,7 +7139,11 @@ WalkNav(hScr, dScr)
 		{
 		;(set again below if this reading has a route - only a route's offset is carried over a missed reading)
 		relKeep := ""
-		WkNavOk := 1, WkNavObj := nav, WkNavHops := nav.hops
+		WkNavOk := 1, WkNavObj := nav, WkNavHops := nav.hops, WkNavReadAt := navAt
+		;(how far off the route he was given about 1.5 s before the wizard is - the helper's, straightened, game units: the
+		;minute's line, while walking on the route - not getting out of a mob's reach or unstuck, whose lines aren't the route's)
+		if (nav.off != "" && WkArrived = 0 && nav.escape = "" && WkMode != "escape" && WkMode != "unstuck")
+			WalkMetAdd("offs", nav.off)
 		;(the goal in this zone: noted - a dungeon walked out of with the goal in it is gone back into, WalkSigilGo)
 		WalkGoalZone(nav)
 		;(a new goal - another zone, quest goal or zone changes to go: "getting on" along the route, and the
@@ -6986,6 +7244,78 @@ WalkNav(hScr, dScr)
 	;(no way on but teleports that don't take the wizard - the helper gave them up: WalkStep stops walking)
 	if (why = "" && InStr(nav.routewhy, "teleport that doesn't take the wizard") && !WkJumpStuck)
 		WkJumpStuck := 1
+	}
+
+;Whether the route's asked to keep away from mobs - WalkNavFresh's ask again, as WalkNav's own avoidMobs (the same test: change
+;both): mobavoid, on unless it's 0 - not while collecting a goal that isn't a fight's (see WalkNav)
+WalkNavAvoid()
+	{
+	return NavRoute && !(IsObject(Stats) && Stats.Has("mobavoid") && !Stats["mobavoid"])
+		&& !(WkArrived = 7 && !(IsObject(WkCollect) && WkCollect.kind != "" && WkCollect.kind != "fight"))
+	}
+
+;The game's memory asked again right before a turn's decided (WalkStep - this step's reading a moment old: the talk prompt's look,
+;the dialogue and window checks ran since; Unstick's aimed move after its back-up): only what steering goes by is put in - the
+;wizard's place and facing, the aim and the heading to it (WkNavH), the way left, the mob it's getting out of, the arc and blind
+;looks (WkNavObj); the rest of the step stays on its own reading. 1 put in; 2 the answer's another kind now - another zone or goal,
+;a mob on the way or a battle waited for, a teleport, the route come or gone: the next step's own reading decides; 0 not asked, or
+;no usable answer (the step's reading kept, and the walker's own wait after a miss put back - as WalkApproachLook)
+WalkNavFresh()
+	{
+	global WkNavObj, WkNavLast, WkNavH, WkNavRel, WkNavLeft, WkNavD, WkNavEscAt, WkNavReadAt ; (sets)
+	global NavWait, NavWaitUntil, NavWhy ; (sets)
+	;(not over a talk goal's NPC standing in for a place the game shows none for - WalkNav puts that in)
+	if (!V1IsFunc("NavRead") || inbattle || !WkNavOk || !WkNavUse || !IsObject(WkNavObj) || IsObject(WkNpTarget) || WkNavNoPlace)
+		return 0
+	nfWait := NavWait, nfUntil := NavWaitUntil, nfWhy := NavWhy
+	;(asked as WalkNav does - told apart from its ask on the helper's step log: the last true)
+	nav := %"NavRead"%.Call(150, false, NavRoute, WalkNavAvoid(), WalkGoalLine, false, true)
+	nfAt := A_TickCount
+	if (!IsObject(nav))
+		{
+		NavWait := nfWait, NavWaitUntil := nfUntil, NavWhy := nfWhy
+		return 0
+		}
+	;(where the arrow points not read, the goal in this zone known: the goal itself, as WalkNav)
+	if ((nav.tx = "" || nav.ty = "") && nav.hops = 0 && nav.gx != "" && nav.gy != "")
+		nav.tx := nav.gx, nav.ty := nav.gy, nav.tz := nav.gz
+	if (WalkNavProblem(nav) != "")
+		return 0
+	if (nav.zone != WkNavObj.zone || nav.goalid "|" != WkNavObj.goalid "|" || nav.hops "|" != WkNavObj.hops "|")
+		return 2
+	;(routed as WalkNav counts it: an aim that gives a heading - one on the wizard's own spot steers at the target, as there)
+	nfAim := (NavRoute && nav.ax != "" && nav.ay != "") ? WalkNavHeading(nav.x, nav.y, nav.yaw, nav.ax, nav.ay) : ""
+	nfRouted := nfAim != "" ? 1 : 0
+	if (nfRouted != (WkNavRouted ? 1 : 0) || (nav.mob != "") != (WkNavMob != "") || (nav.jump != "") != (WkNavJump != "")
+		|| (nav.duel != "") != (WkNavObj.duel != ""))
+		{
+		;(now a mob or another player's battle on the way to wait for - not a teleport, walked on into: W let go at once, as
+		;the waits do - not run on at it till the next step's own reading)
+		if ((nav.mob != "" || nav.duel != "") && nav.jump = "" && (KeysDown || HeldW))
+			ReleaseKeys(true)
+		return 2
+		}
+	nfTarget := WalkNavHeading(nav.x, nav.y, nav.yaw, nav.tx, nav.ty)
+	nfH := nfRouted ? nfAim : nfTarget
+	if (nfH = "")
+		return 0
+	WkNavH := nfH
+	if (nfRouted && nfTarget != "")
+		WkNavRel := ArrowWrap(nfH - nfTarget)
+	;(v1: no scale known - blank > 0 compared as text, false)
+	nfScale := (V1Gt(WkNavScale, 0) && WkNavScaleBad < 2) ? WkNavScale : 100
+	if (nav.dist != "")
+		WkNavD := Round(nav.dist / nfScale)
+	if (nfRouted && nav.left != "")
+		WkNavLeft := nav.left / nfScale
+	if (nav.escape != "")
+		WkNavEscAt := A_TickCount
+	;(WkNavPrev left as it was: the walking speed's worked out over a step's readings - over a fraction of one the reading's own
+	;moment would swell it)
+	WkNavObj := nav, WkNavLast := nav, WkNavReadAt := nfAt
+	;(is the wizard walking on - the stuck watch's, one more reading)
+	WalkMoveTrack(nav)
+	return 1
 	}
 
 ;Another player's battle on the way that the helper's route can't go round (AutoFarmer's duelavoid setting - off unless 1:
@@ -7380,6 +7710,9 @@ NavTurn(h)
 	Send("{Blind}{" key " down}")
 	Critical("Off")
 	downAt := A_TickCount, lookAt := A_TickCount, prevYaw := first.yaw, turned := 0, looks := 0, ending := ""
+	;(the turn rate's measure - its slope: the first look that saw him turning to the last, each at its read's middle - not from the
+	;key going down: the game's start and the read's own wait left out)
+	moveAt := "", moveTurned := 0, lastMid := 0
 	capMs := Round(Abs(h) / (TurnRate * SpeedNow) * 1.6) + 300
 	capMs := capMs > NavTurnCap ? NavTurnCap : capMs
 	Loop
@@ -7411,6 +7744,7 @@ NavTurn(h)
 		lookMs := A_TickCount - lookAt, lookAt := A_TickCount
 		nav := %"NavRead"%.Call(120)
 		took := A_TickCount - downAt
+		lookMid := (lookAt - downAt + took) / 2
 		if (!IsObject(nav) || nav.yaw = "")
 			{
 			;(the rest by TurnRate, as Turn would)
@@ -7422,6 +7756,9 @@ NavTurn(h)
 			}
 		looks += 1
 		turned += WkNavSign * ArrowWrap((nav.yaw - prevYaw) * 57.29578), prevYaw := nav.yaw
+		lastMid := lookMid
+		if (moveAt = "" && turned * h > 0 && Abs(turned) > 1.5)
+			moveAt := lookMid, moveTurned := turned
 		left := h - turned
 		;Let go now or after one more look, whichever lands nearer (within NavTurnTol): it turns on a little
 		;after the key comes up, and this look is a moment old (coast: that much more, at the rate so far)
@@ -7463,7 +7800,8 @@ NavTurn(h)
 	;('Disable when released' ticked) - off for this run; sped up while it should be at 1x - its 1x key again)
 	if (ending = "" && took > 150 && Abs(turned) > 20 && V1IsFunc("SpeedSet"))
 		{
-		ratio := (Abs(turned) / took) / TurnRate
+		;(the game's start after the key went down left out - TurnRate's the slope once he's turning: WkTurnDelay)
+		ratio := (Abs(turned) / Max(1, took - V1N(WkTurnDelay) / SpeedNow)) / TurnRate
 		if (SpeedNow > 1 && ratio < SpeedNow * 0.55)
 			{
 			SpeedMiss += 1
@@ -7507,6 +7845,14 @@ NavTurn(h)
 		else
 			SpeedMiss := 0, SpeedOneTries := 0
 		}
+	;(the real A/D turn rate: a plain turn at 1x - no speed key just pressed - the way it said, 30 degrees or more: the degrees from
+	;the first look that saw him turning to the last over the ms between them (150 or more) - the game's start after the key went
+	;down and the reads' own wait not in it -, eased into TurnRate and the turning circle the helper's arc look gets; that start
+	;itself from the first look that saw him turning, for the timed presses - WalkTurnRateLearn. Not one you touched the keys or
+	;mouse over)
+	if (ending = "" && SpeedNow = 1 && (!SpeedSentAt || A_TickCount - SpeedSentAt > 1500) && turned * h > 0 && Abs(turned) >= 30
+		&& moveAt != "" && lastMid - moveAt >= 150 && !MouseSteerYours(downAt))
+		WalkTurnRateLearn(Abs(turned - moveTurned) / (lastMid - moveAt), moveAt, moveTurned)
 	;(its sign checked once - the arrow agreed, or turns went the way it said: a turn the other way is the game turning the
 	;wizard - pulled into a battle's circle, a mob's charge (the logs: all of them came 4-6 s before a battle) - not a wrong
 	;sign. Kept, unless three in a row, none the right way between)
@@ -7675,7 +8021,8 @@ WalkNavLoad()
 	global WkNavSign, WkNavChecked, WkNavZScales, WkNavScaleAll, WkNavScaleZone, WkNavFile, WkNavScale, WkNavSignSaved ; (v1 globals it sets)
 	global WkNavTrusted, WkNavAgree ; (v1 globals it sets)
 	global MsStandK ; (sets)
-	WkNavSign := 1, WkNavChecked := 0, WkNavZScales := V1Obj(), WkNavScaleAll := "", WkNavScaleZone := ""
+	global TurnRate, WkTurnRateSaved ; (sets)
+	WkNavSign := 1, WkNavChecked := 0, WkNavZScales := V1Obj(), WkNavScaleAll := "", WkNavScaleZone := "", WkTurnRateSaved := ""
 	dir := AqDir()
 	WkNavFile := dir "\resources\nav_calibration.txt"
 	Loop Read, WkNavFile
@@ -7692,6 +8039,10 @@ WalkNavLoad()
 		;the first turn from standing of this one by it, not the 1.5x overshoot that learns it again. Within its 0.6-2)
 		else if (RegExMatch(A_LoopReadLine, "^\s*standk\s*:\s*(\d+(?:\.\d+)?)\s*(;.*)?$", &m) && m[1] + 0 >= 0.6 && m[1] + 0 <= 2)
 			MsStandK := m[1] + 0
+		;(the A/D turn rate the memory's turns measured last run - WalkTurnRateLearn: TurnRate from the start, the turning circle
+		;the helper's arc look gets. Within its 0.08-0.25)
+		else if (RegExMatch(A_LoopReadLine, "^\s*turnrate\s*:\s*(\d+(?:\.\d+)?)\s*(;.*)?$", &m) && m[1] + 0 >= 0.08 && m[1] + 0 <= 0.25)
+			TurnRate := m[1] + 0, WkTurnRateSaved := TurnRate
 		}
 	else  ; (v1: a file that isn't there - nothing read; v2 throws without the else)
 		{
@@ -7706,16 +8057,21 @@ WalkNavSave()
 	{
 	static wnsSaid := 0
 	global WkNavSignSaved ; (v1 globals it sets)
+	global WkTurnRateSaved ; (sets)
+	;(the A/D turn rate only once it's been measured - this run, or kept from one before: the first guess isn't written)
+	trKeep := V1IsNum(TurnRate) && (V1N(WkTurnRateN) > 0 || WkTurnRateSaved != "")
 	text := "; What Walker.ahk has learned about the game's memory (read-only). Delete this file to make it learn again.`n"
 		. "; scale: the game's distance per unit of the distance printed on the quest arrow (the middle of the zones')`n"
 		. "; sign: 1 or -1, which way round the memory's heading is compared with the arrow's`n"
 		. "; checked: 1 once the sign has been checked (the arrow agreed, or a turn went the way it said)`n"
 		. "; zone: a zone's own scale (zone|scale) - it differs from zone to zone`n"
 		. "; standk: how much further than a running turn's count a turn from standing by the mouse turns the wizard`n"
+		. "; turnrate: degrees the wizard turns per ms of holding A/D, measured by the memory's turns`n"
 		. (V1Gt(WkNavScaleAll, 0) ? "scale:" Round(WkNavScaleAll, 4) "`n" : "")
 		. "sign:" WkNavSign "`n"
 		. "checked:" (WkNavChecked ? 1 : 0) "`n"
 		. (V1IsNum(MsStandK) ? "standk:" Round(MsStandK, 4) "`n" : "")
+		. (trKeep ? "turnrate:" Round(TurnRate, 4) "`n" : "")
 	for zone, sc in WkNavZScales
 		text .= "zone:" zone "|" Round(sc, 4) "`n"
 	V1Do(FileDelete, WkNavFile ".tmp")
@@ -7731,6 +8087,8 @@ WalkNavSave()
 		}
 	V1Do(FileMove, WkNavFile ".tmp", WkNavFile, 1)
 	WkNavSignSaved := WkNavSign
+	if (trKeep)
+		WkTurnRateSaved := TurnRate
 	}
 
 ;OnExit handler: never leave a movement key held down - nor the game sped up
@@ -7797,6 +8155,8 @@ WalkerBlank()
 	;(v2-only - the stuck episodes counted and timed, a sigil that doesn't start)
 	global WkSigilSpots := "", WkSigilXAt := "", WkSigilGoal := "", SigilFails := "", SigilFailsRelog := "", SigilRelogMs := "", SigilResetEvery := ""
 	global WkYouAt := 0, WkSigilYou := 0
+	;(v2-only - the walker's mode for the helper, the reading's time, the A/D turn rate measured)
+	global WkMode := "", WkModeOwnAt := 0, WkNavReadAt := 0, WkTurnRateN := 0, WkTurnRateSaved := "", WkTurnDelay := 0
 	global WkLostOn := "", WkLostMs := "", WkLostAt := "", WkLostKind := "", WkLostWhy := "", WkLostTries := "", WkLostBad := ""
 	global WkLostDist := "", WkLostLeft := "", WkLostZone := "", WkLostGoal := "", WkLostTryMs := "", WkLostEndAt := "", WkBadN := "", LostGap := ""
 	}

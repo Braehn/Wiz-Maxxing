@@ -588,14 +588,22 @@ MouseSteerGaveUp()
 
 ;A turn from standing by the mouse (2026-10-24: the keyboard only when the mouse fails): the right button held, the
 ;camera turned h degrees' worth of counts (the right button turns only the camera while he stands), then W tapped with
-;the button still down - the wizard faces where the camera does (a step that way). Checked by the game's memory: within
-;25 degrees of h - else "" (A/D then). He's left standing, as a turn on the spot leaves him. Only once a count's worth
-;is measured. Two misses in a row: not tried for 10 minutes (said in the log). Above 5x: the game to 1x for it first (as
-;Turn). Each way it doesn't turn him is said in debug.log (MouseSteerNote)
+;the button still down - the wizard faces where the camera does (a step that way). Checked by the game's memory and put
+;right as it goes (2026-11-28: sent in one go it ended 7-72 degrees off, 0.73-1.44 times as far as asked, from turn to
+;turn - no gain learned can take that out): looked at after the W tap, and while more than 5 degrees off, the rest slid
+;and looked at again - up to 3 times, each by a short W tap (the facing doesn't follow the camera as he stands, only on
+;W - looked at once a run before the first tap: if it does follow, the turn's put right before the tap instead). Within
+;25 degrees of h at the end - else "" (A/D then). He's left standing, as a turn on the spot leaves him. Only once a
+;count's worth is measured. Two misses in a row: not tried for 10 minutes (said in the log). Above 5x: the game to 1x for
+;it first (as Turn). Each way it doesn't turn him is said in debug.log (MouseSteerNote)
 MouseStandTurn(h)
 	{
 	;(the standing worth as last kept in resources\nav_calibration.txt - or read from it at the start: "-" not looked at yet)
 	static msKept := "-"
+	;(whether the facing follows the camera as he stands - read before the W tap: "" not known yet, 1 it does, 0 it doesn't
+	;(two turns of 20 or more read 2 degrees or less before the tap, then turned by it); how many read so; a short W tap seen not to turn
+	;him to the camera: the full one from then on - this run)
+	static msLive := "", msLiveNo := 0, msShortBad := 0
 	global MsStandGot, MsK, MsKSign, MsTriedAt, KeysDown, HeldW, WkWalkFrom, MsStandMiss, WkTurnAt, MsStandOff ; (v1 globals it sets)
 	global MsStandK ; (sets)
 	MsStandGot := ""
@@ -655,56 +663,168 @@ MouseStandTurn(h)
 	;(your clicks swallowed too now the pointer's on the game - Settings.ahk MouseLockMoved)
 	if (V1IsFunc("MouseLockMoved"))
 		%"MouseLockMoved"%.Call()
-	yaw1 := ""
+	;(how far he's turned, summed look by look - so a turn past 180 isn't read as one the other way: "" not read; at the
+	;first look - what the standing worth is learned from; the counts sent; the W taps; the slides that put it right; you
+	;touched something meanwhile)
+	real := "", real1 := "", sent := 0, msTaps := 0, msFixes := 0, msUser := false, msFrom := A_TickCount
+	msSk := V1IsNum(MsStandK) ? MsStandK : 1, msLiveNow := false, msLiveMaybeNo := false
+	;(W tapped inside the Critical - HoldW lets other threads in, with the button and W down - a short step at any speed:
+	;the first as before, the ones that check a correction shorter)
+	msSpd := SpeedNow ? SpeedNow : 1
+	msTapFull := Max(40, Round(120 / msSpd)), msTapShort := Max(30, Round(60 / msSpd))
 	try
 		{
 		MouseSteerButton(1)
 		Sleep(60)
 		;(the counts for h in looks of 90 degrees' worth at most, a third of the game's width at most each - by the standing
 		;turn's own worth: MsK's times MsStandK, as learned below)
-		msSk := V1IsNum(MsStandK) ? MsStandK : 1
 		want := Round(h / MsK / msSk), most := Min(Round(90 / Abs(MsK)), Round(GameW * 0.3))
 		while (want != 0)
 			{
 			c := want > most ? most : want < -most ? -most : want
-			MouseSteerMove(c), want -= c
+			MouseSteerMove(c), want -= c, sent += c
 			Sleep(35)
 			}
 		Sleep(40)
-		;(W tapped here, inside the Critical - HoldW lets other threads in, with the button and W down - a short step at
-		;any speed)
-		KeysDown := 1
-		Send("{Blind}{w down}")
-		HeldW := 1, WkWalkFrom := A_TickCount
-		Sleep(Max(40, Round(120 / (SpeedNow ? SpeedNow : 1))))
-		Send("{Blind}{w up}")
-		HeldW := 0
-		Sleep(40)
-		yaw1 := MouseSteerYaw()
-		if (yaw1 = "")
+		;(the facing read before the tap while it isn't known whether it follows the camera as he stands: if it does, the
+		;turn's looked at and put right without a step - the tap at the end only)
+		if (msLive != 0 && Abs(h) >= 20)
 			{
-			Sleep(60)
-			yaw1 := MouseSteerYaw()
+			msYL := MouseSteerYaw()
+			if (msYL != "")
+				{
+				msTL := MouseSteerTurned(msYL, yaw0), msRL := h + ArrowWrap(msTL - h)
+				if (msRL * h > 0 && Abs(msRL) >= Abs(h) * 0.4)
+					{
+					if (msLive = "")
+						MouseSteerNote("the wizard's facing follows the camera as he stands (" Round(msRL) " of " Round(h) " read before the W tap) - a turn from standing put right before the tap")
+					msLive := 1, msLiveNow := true, real := msRL, real1 := msRL
+					}
+				;(no turn read before the tap: counted only once the tap shows the mouse did turn the camera - a slide the
+				;game didn't take reads no turn too, and says nothing about the facing)
+				else if (Abs(msTL) <= 2)
+					msLiveMaybeNo := true
+				}
+			}
+		if (!msLiveNow)
+			{
+			MouseStandTap(msTapFull), msTaps += 1
+			Sleep(40)
+			real := MouseStandLook(yaw0, h), real1 := real
+			if (msLiveMaybeNo && real1 != "" && real1 / h >= 0.3 && real1 / h <= 3)
+				{
+				msLiveNo += 1
+				if (msLiveNo >= 2 && msLive = "")
+					{
+					msLive := 0
+					MouseSteerNote("the wizard's facing doesn't follow the camera as he stands (two turns read no turn before the W tap, then turned by it) - a turn from standing checked by short W taps")
+					}
+				}
+			}
+		;(put right while more than 5 degrees off: the rest slid by this turn's own worth (all it turned for all the counts
+		;sent - from turn to turn it's 0.73-1.44 times what's learned), looked at by a short W tap. Only a turn the mouse
+		;did take - the way asked, a third to three times as far: not one it didn't turn at all (the mouse not taking), not
+		;a battle pulling him round. Up to 3 times; each look summed onto the last. Not getting out of a mob's reach (Walker.ahk
+		;WalkStep's WkMode "escape" - the way out behind): standing and stepping in its reach is how it catches him, and 25
+		;degrees off is near enough to run out)
+		if (real1 != "" && real1 / h >= 0.3 && real1 / h <= 3 && WkMode != "escape")
+			Loop 3
+				{
+				err := h - real
+				if (Abs(err) <= 5)
+					break
+				if (MouseSteerYours(msFrom) || !WalkBotOn())
+					{
+					msUser := MouseSteerYours(msFrom)
+					break
+					}
+				kNow := sent != 0 ? real / sent : 0
+				if (kNow * MsK <= 0)
+					kNow := MsK * msSk
+				most := Min(Round(90 / Abs(kNow)), Round(GameW * 0.3))
+				c := Round(err / kNow)
+				c := c > most ? most : c < -most ? -most : c
+				if (c = 0)
+					break
+				MouseSteerMove(c), sent += c, msFixes += 1
+				Sleep(35)
+				was := real, msShortNow := false
+				if (!msLiveNow)
+					{
+					msShortNow := !msShortBad
+					MouseStandTap(msShortNow ? msTapShort : msTapFull), msTaps += 1
+					Sleep(40)
+					}
+				else
+					{
+					;(read before the tap: the slide given the same time to be taken up as before the first look - the
+					;game takes a slide up only every 25-40 ms)
+					Sleep(40)
+					}
+				msR := MouseStandLook(yaw0, was)
+				;(not read: taken as turned as far as the counts should have - as MouseTurn - and no more looks)
+				if (msR = "")
+					{
+					real := was + c * kNow
+					break
+					}
+				real := msR, got := real - was, wantD := c * kNow
+				;(3 degrees' worth slid or more - every correction is, it's for more than 5 off - and a short tap turned
+				;him nothing: the tap not taken, not a turn of 0 - the full tap now, the camera's turned already. The full
+				;tap from here on once that one does turn him)
+				if (msShortNow && Abs(wantD) >= 3 && Abs(got) < 1)
+					{
+					MouseStandTap(msTapFull), msTaps += 1
+					Sleep(40)
+					msR := MouseStandLook(yaw0, was)
+					;(not read: the full tap's turn taken as the counts sent, as above - not lost)
+					if (msR = "")
+						{
+						real := was + wantD
+						break
+						}
+					real := msR, got := real - was
+					if (Abs(got) >= 1 && got * wantD > 0)
+						{
+						msShortBad := 1
+						MouseSteerNote("a short W tap (" msTapShort " ms) didn't turn the wizard to the camera - the full one (" msTapFull " ms) from here on")
+						}
+					}
+				;(slid and nothing turned, or turned the wrong way: no more slides - they'd pile up on a camera that's moved
+				;already - what it got to stands)
+				if ((Abs(wantD) >= 3 && Abs(got) < 1) || (wantD * got < 0 && Abs(got) >= 3))
+					break
+				}
+		;(the facing followed the camera before any tap: W tapped now - he steps the way he faces, as a turn from standing
+		;by the mouse always left him - and the facing read after it)
+		if (msLiveNow)
+			{
+			MouseStandTap(msTapFull), msTaps += 1
+			Sleep(40)
+			msR := real != "" ? MouseStandLook(yaw0, real) : ""
+			if (msR != "")
+				real := msR
 			}
 		}
 	finally
 		{
 		MouseSteerButton(0)
 		Sleep(20)
-		if (!MouseSteerYours(A_TickCount - 1000))
+		;(the mouse back where it was - not if you've taken it meanwhile)
+		if (!MouseSteerYours(msFrom))
 			MouseMove(msX0, msY0, 0)
 		if (V1IsFunc("MouseLockOff"))
 			%"MouseLockOff"%.Call("turn")
 		if (!wasCrit)
 			Critical("Off")
 		}
-	turned := yaw1 != "" ? MouseSteerTurned(yaw1, yaw0) : ""
-	;(how far it really went - h and the wrap's difference: 131 asked, -158 read is 202 - for the standing worth, from a turn of
-	;30 or more that went the way asked between half and 2.5 times as far: not one the mouse didn't turn at all (the 0s of
-	;2026-11-26 18:31 - the mouse not taking then), not a battle pulling him round. Eased in, 0.6-2)
-	if (turned != "" && Abs(h) >= 30 && !MouseSteerYours(MsTriedAt))
+	;(how far it really went at the first look - h and the wrap's difference: 131 asked, -158 read is 202 - for the standing
+	;worth, from a turn of 30 or more that went the way asked between half and 2.5 times as far: not one the mouse didn't turn
+	;at all (the 0s of 2026-11-26 18:31 - the mouse not taking then), not a battle pulling him round. Eased in, 0.6-2. The
+	;slides that put it right after don't count: they're sized by the turn's own worth, not this)
+	if (real1 != "" && Abs(h) >= 30 && !MouseSteerYours(MsTriedAt))
 		{
-		msReal := h + ArrowWrap(turned - h), msRatio := msReal / h
+		msReal := real1, msRatio := msReal / h
 		if (msRatio >= 0.5 && msRatio <= 2.5)
 			{
 			msWas := msSk
@@ -721,23 +841,60 @@ MouseStandTurn(h)
 				msKept := MsStandK, WalkNavSave()
 			}
 		}
+	;(put right on the way: said - how far off the first look was and where it ended, so how well it checks can be seen)
+	if (msFixes)
+		MouseSteerNote("a turn from standing checked: " Round(h) " asked, " Round(real1) " at the first look, " (real = "" ? "not read after" : Round(real) " after " msFixes " correction" (msFixes = 1 ? "" : "s")) " (" msTaps " W tap" (msTaps = 1 ? "" : "s") (msLiveNow ? ", read before the tap" : "") ")" (msUser ? " - you took the keyboard or mouse" : ""))
 	;(off from h by the wrap - a turn of 180 reads -180 as often as 180)
-	if (turned != "" && Abs(ArrowWrap(turned - h)) <= 25)
+	if (real != "" && Abs(ArrowWrap(real - h)) <= 25)
 		{
 		MsStandMiss := 0
 		WkTurnAt := A_TickCount
 		if (IsObject(WkMet))
 			WkMet.mturns := (WkMet.mturns ? WkMet.mturns : 0) + 1
-		return h + ArrowWrap(turned - h)
+		return h + ArrowWrap(real - h)
 		}
 	MsTriedAt := A_TickCount
 	MsStandMiss := (MsStandMiss ? MsStandMiss : 0) + 1
-	;(what it did turn him - the caller's A/D turns the rest: MsStandGot)
+	;(what it did turn him, -180 to 180 - the caller's A/D turns the rest: MsStandGot)
+	turned := real = "" ? "" : ArrowWrap(real)
 	MsStandGot := turned
-	MouseSteerNote("a turn from standing by the mouse didn't turn the wizard (" Round(h) " wanted, " (turned = "" ? "not read: " MsYawWhy : Round(turned)) ") - A/D" (turned != "" && Abs(turned) >= 3 ? " for the rest" : "") (MsStandMiss >= 2 ? ", and not tried from standing for 10 minutes" : ""))
+	MouseSteerNote("a turn from standing by the mouse didn't turn the wizard (" Round(h) " wanted, " (turned = "" ? "not read: " MsYawWhy : Round(turned)) (msFixes ? ", " msFixes " correction" (msFixes = 1 ? "" : "s") : "") ") - A/D" (turned != "" && Abs(turned) >= 3 ? " for the rest" : "") (MsStandMiss >= 2 ? ", and not tried from standing for 10 minutes" : ""))
 	if (MsStandMiss >= 2)
 		MsStandMiss := 0, MsStandOff := A_TickCount + 600000
 	return ""
+	}
+
+;A W tap of ms with the right button held (MouseStandTurn, inside its Critical): the wizard turns to face where the
+;camera does, a short step that way. W let go however it ends
+MouseStandTap(ms)
+	{
+	global KeysDown, HeldW, WkWalkFrom ; (v1 globals it sets)
+	KeysDown := 1
+	Send("{Blind}{w down}")
+	HeldW := 1, WkWalkFrom := A_TickCount
+	try
+		Sleep(ms)
+	finally
+		{
+		Send("{Blind}{w up}")
+		HeldW := 0
+		}
+	}
+
+;How far a turn from standing has turned the wizard (MouseStandTurn), off the game's memory: degrees since yaw0, + right,
+;taken the nearer way round ref (h at the first look, the last look's after - so a turn past 180 isn't read as one the
+;other way). "" not read (one more try 60 ms on)
+MouseStandLook(yaw0, ref)
+	{
+	msY := MouseSteerYaw()
+	if (msY = "")
+		{
+		Sleep(60)
+		msY := MouseSteerYaw()
+		}
+	if (msY = "")
+		return ""
+	return ref + ArrowWrap(MouseSteerTurned(msY, yaw0) - ref)
 	}
 
 ;Any turn by the mouse: running - MouseTurn; standing - MouseStandTurn (still standing after it). "" it couldn't
