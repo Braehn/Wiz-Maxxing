@@ -878,7 +878,7 @@ RcLaunchClient()
 RcStartStep()
 	{
 	global RcNext, RcTries, RcLookAt, RcTyped, RcNote, RcStateAt, RcClickAt ; (v1 globals it sets)
-	global RcBoxUpAt, RcLoginTests, RcBoxClicks, RcBgWait ; (v2-only: the port tools don't know them)
+	global RcBoxUpAt, RcLoginTests, RcBoxClicks, RcBgWait, RcOkClicks, RcOkAt ; (v2-only: the port tools don't know them)
 	nowMs := A_TickCount
 	;No login box 3 minutes after starting (15 once it's been up - typing waits for you to leave it alone): closed and
 	;started again. Not while you're using the game - perhaps logging in yourself - or the bot is waiting for you to leave
@@ -1137,9 +1137,24 @@ RcStartStep()
 		return RcLoginHelp("the login box didn't look right after typing the password")
 		}
 	loginUser := ""
-	RcChars(gameWin, Chr(13))
+	;(then the login box's OK clicked at once - with the real mouse, the game in front as for the fields' clicks - when the
+	;game's memory has its place. An Enter typed as a character never logs in: 2026-11-28 17:19:21 the login typed and Enter
+	;sent, nothing to the login server till the bot's OK click 8 s on, 17:19:29 - MSG_USER_AUTHEN went that same second
+	;(the game's own log) and the login was taken at 17:19:30. The Enter's typed only when the OK's place isn't known (the
+	;screen's way) or the click couldn't be made; RcLoginStep clicks the OK again 8 s on if nothing went)
+	rcOkBtn := IsObject(rcField) ? V1At(rcField, "ok") : ""
+	rcOkNow := IsObject(rcOkBtn) && RcLoginHalt(rcGoAt, rcFront, true) = ""
+	if (!rcOkNow)
+		RcChars(gameWin, Chr(13))
 	RcTyped := 1
 	RcSet("login", "typed the saved login into the game's login box")
+	if (rcOkNow)
+		{
+		Sleep(200)
+		RcOkClicks := 1, RcOkAt := A_TickCount
+		if (!RcLoginFocus(rcOkBtn, "OK"))
+			RcChars(gameWin, Chr(13))
+		}
 	return true
 	}
 
@@ -1610,7 +1625,7 @@ RcLoginStep()
 			else
 				{
 				RcOkClicks += 1
-				RcLogMsg("nothing sent to the login server " Round((nowMs - RcStateAt) / 1000) " s after Enter - clicking the login box's OK (" RcOkClicks " of 2)")
+				RcLogMsg("nothing sent to the login server " Round((nowMs - RcStateAt) / 1000) " s after the login was typed - clicking the login box's OK (" RcOkClicks " of 2)")
 				RcLoginFocus(rcOkBtn, "OK")
 				}
 			}

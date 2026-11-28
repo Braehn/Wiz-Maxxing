@@ -107,9 +107,25 @@ class LoginOrder(unittest.TestCase):
     def test_the_order(self):
         marks, at = self.steps()
         self.assertEqual(at, sorted(at), marks)
-        # (each once: no second way round a check)
-        for m in marks[1:7]:
+        # (each once: no second way round a check - the Enter apart: typed only when the OK can't be clicked, below)
+        for m in marks[1:6]:
             self.assertEqual(self.start.count(m), 1, m)
+
+    def test_ok_clicked_at_once(self):
+        """The login box's OK clicked with the real mouse right after the password (2026-11-28 17:19: the Enter typed as a
+        character sent nothing; the OK click 8 s later did, that same second) - the Enter only without the OK's place or
+        when the click couldn't be made"""
+        s = self.start
+        self.assertIn('rcOkBtn := IsObject(rcField) ? V1At(rcField, "ok") : ""', s)
+        self.assertIn('rcOkNow := IsObject(rcOkBtn) && RcLoginHalt(rcGoAt, rcFront, true) = ""', s)
+        self.assertRegex(s, r'if \(!rcOkNow\)\s*RcChars\(gameWin, Chr\(13\)\)')
+        after = s[s.index('RcSet("login"'):]
+        self.assertRegex(after, r'if \(rcOkNow\)\s*\{\s*Sleep\(200\)\s*RcOkClicks := 1, RcOkAt := A_TickCount\s*'
+                                r'if \(!RcLoginFocus\(rcOkBtn, "OK"\)\)\s*RcChars\(gameWin, Chr\(13\)\)')
+        # (the password typed and checked before either)
+        self.assertLess(s.index('RcChars(gameWin, loginPass)'), s.index('rcOkNow := '))
+        # (RcOkClicks / RcOkAt set here: declared global in RcStartStep - after RcSet("login"), which zeroes them)
+        self.assertRegex(s, r'global [^\n]*\bRcOkClicks\b[^\n]*\bRcOkAt\b')
 
     def test_each_step_read_back_and_halted_before_the_next(self):
         marks, at = self.steps()
