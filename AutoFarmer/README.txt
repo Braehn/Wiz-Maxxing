@@ -553,11 +553,12 @@ decks, + Deck): a "Small deck" (collect goals and anything else) and a "Large
 deck" (bosses) to start with, more with + Deck or Copy (6 at most). Each has:
 its school (or any), what it's used for (anything else, collect goals, bosses -
 see below, dungeon runs, farming - loop/lore mode), a priority (of
-two for the same, the higher), the game's Equipment Set that puts its in-game
-deck on (Ctrl+1-9: set the sets up in the game - they swap gear, pet and mount
-too; pressed out of battle with you away, once a minute at most), and the
-settings it has of its own (pick one in its list, type the value, Set - empty:
-your Settings'): card logic, blades, traps, aura, bubble, healing, pips,
+two for the same, the higher - at the same one, a deck from the game with its
+Equipment Set over one with no set), the game's Equipment Set that puts its
+in-game deck on (Ctrl+1-9: set the sets up in the game - they swap gear, pet
+and mount too; pressed out of battle with you away, once a minute at most), and
+the settings it has of its own (pick one in its list, type the value, Set -
+empty: your Settings'): card logic, blades, traps, aura, bubble, healing, pips,
 discards, which of hit1-4 and the heals it plays. Its damage a hit as a range:
 its weakest hit with nothing on it to its strongest at its best roll with every
 boost it plays and a critical (x2 - its most, against no block; with your
@@ -612,6 +613,14 @@ learned| line lists the ones learning set). A learned deck you delete on the
 tab isn't made again by itself every 30 minutes - the From game button makes
 it again. A linked deck whose in-game deck leaves its Equipment Set has its
 Equipment Set cleared here too (it's in none now).
+At the same priority a deck from the game with its Equipment Set is picked over
+one with no set (the Small and Large decks to start with) - not for a boss, and
+only on the character it was read from - and its set is put on by itself - its
+gear, pet and mount too - out of battle with you away, and again every 15
+minutes even after you switched by hand (debug.log: "Deck: ... - from the game
+with its Equipment Set 1, over Small deck at the same priority"). In a battle
+only while that set is the one put on last. To keep the Small deck, give it a
+higher priority or pin it.
 Can this deck beat it (the battle simulator - vision\battlesim.py): when a boss
 is ahead, each deck for bosses linked to an in-game deck is fought against it
 300 times in the simulator - your real cards (the main deck shuffled, 7 in
@@ -850,6 +859,24 @@ anything: a blader's boosts go to the hitter's plate as its own screen shows it,
 found by the name the game's own log gives for its side. A lost follower
 teleports to the leader with the game's Group button, and rides the leader's
 mount (below - both new, not tried in the game yet).
+	- The party secret (Settings > PARTY, partysecret - new, not tried in the
+	  game yet; 0, none, as before): a number of your own, the same on every
+	  PC of the party. Each bot's helper signs its party messages with it (a
+	  key made from it - slow to make on purpose -, the time and a one-time
+	  number), and takes only messages signed with the same secret, under a
+	  minute old and not seen before: no other device on your home network
+	  can join the party or fill the leader's 3 follower places. The secret
+	  itself never goes onto the network, into a log or a settings file
+	  (Save settings as... leaves it out, Load settings from... never sets
+	  it). Set on one PC and not another, or not the same, they don't party:
+	  the follower's status and debug.log ("Party: follower - unreachable
+	  (...)"), the leader's ("Party: leader - serving (a follower's beat
+	  refused: ...)" - its status while it has no followers, for a minute
+	  after one) and both PCs' vision\vision.log ("party: ...", once a
+	  minute) say "the party secret doesn't match - set the same party
+	  secret on every PC". The PCs' clocks have to be right (a minute apart
+	  at most). Every PC of the party needs this version for it: an older bot
+	  sends nothing signed.
 	- Doors and teleports (v1.0.0): the leader's helper tells a door the leader
 	  walked through from a teleport (End, Home, a sigil, a potion run, a
 	  friend's teleport - it stood still before its zone changed) and keeps its
@@ -1189,12 +1216,12 @@ is a key:value line with its label after a ";", under the Settings window's
 headings. For the mobs' reach (mobradius, mobbody) it writes what you last
 set in Settings, if you did - not what the bot widened it to since. Never in
 it: your stats, the cards the bot learned, the settings kept only in
-PlayerStats.txt (navmem...), the network PIN (netpin), the Discord webhook
-and the Wizard101 login (those two are in no file: Windows Credential Manager
-keeps them) - nor your keys, decks, dungeon runs, the windows' places or
-party.ini's party name and leader. It won't write over PlayerStats.txt,
-dashboard.ini or party.ini in the bot's folder. A tray tip says how many
-settings it saved.
+PlayerStats.txt (navmem...), the network PIN (netpin), the party secret
+(partysecret), the Discord webhook and the Wizard101 login (those two are in
+no file: Windows Credential Manager keeps them) - nor your keys, decks,
+dungeon runs, the windows' places or party.ini's party name and leader. It
+won't write over PlayerStats.txt, dashboard.ini or party.ini in the bot's
+folder. A tray tip says how many settings it saved.
 Load settings from... reads such a file - or a plain PlayerStats.txt from
 another PC: only the Settings window's settings in it are taken - its stats,
 learned cards and the settings kept only in PlayerStats.txt (navmem...) are
@@ -1204,10 +1231,10 @@ now and as the file has it, every one ticked but the party's role and battle
 part (partyrole, partybattle - this PC's own). The notes under the list say
 what isn't loaded (a value a setting can't take, keys not in the Settings
 window - stats, learned cards, settings kept only in PlayerStats.txt, a newer
-version's -, lines it couldn't read, a network PIN), what was brought into
-its range, and what still wins over a loaded setting: the deck in use's own
-value, or a wizard's own line for its school (storm.killmargin...); and Wait
-for me goes back on at every start.
+version's -, lines it couldn't read, a network PIN or party secret), what
+was brought into its range, and what still wins over a loaded setting: the
+deck in use's own value, or a wizard's own line for its school
+(storm.killmargin...); and Wait for me goes back on at every start.
 Apply first copies PlayerStats.txt to backups\ ("PlayerStats before settings
 load <date time>.txt" - if that fails, nothing is loaded), then sets the
 ticked ones: used at once, no restart. A setting the file doesn't have stays
@@ -1254,11 +1281,10 @@ Auto-reconnect (Reconnect.ahk, on from the start):
 	  about 15 minutes idle outside battle, or "Connection Lost!"): it reads
 	  the game's own log, finds RECONNECT on the box and clicks it - never
 	  QUIT. That logs back in without a password and puts you back where you
-	  were. It first clicks with the game left in the background; if the game
-	  ignores that it brings the game to the front for a moment and gives
-	  focus back. If the character select screen stays up, it clicks Play
-	  (with the game brought to the front: that screen ignores background
-	  clicks).
+	  were. With the game behind another window it brings the game to the
+	  front for a moment (once you've left the keyboard and mouse alone 3 s),
+	  clicks, and gives focus back. If the character select screen stays up,
+	  it clicks Play the same way.
 	  Failed tries wait longer each time (30 s, 1, 2, 4, then 10 minutes).
 	- The game closed (a crash or Quit): it asks whether to start it again
 	  (yes after 60 seconds if nobody answers), starts it, types your saved
@@ -1280,6 +1306,13 @@ Auto-reconnect (Reconnect.ahk, on from the start):
 	  It never types while you're using the game, and never closes the game
 	  under you; with the game behind another window it waits till you've
 	  left the PC alone 30 s, then brings the game to the front to type.
+	  Every click it makes - RECONNECT, Play, a message box's button, the
+	  login box's fields and OK, the launcher's PLAY! - is the real mouse's,
+	  with that window in front; nothing is ever clicked in the background
+	  (only the login's letters are sent to the game's window). If the game
+	  can't be brought to the front (the PC locked, its Remote Desktop session
+	  disconnected) it waits, says so in debug.log once a minute, and tries
+	  again later.
 	- The game sitting at its login box (started by hand, or the bot started
 	  with the game there): with a saved login it logs in once you've left the
 	  PC alone a minute; without one it says so once.
@@ -1290,7 +1323,9 @@ Auto-reconnect (Reconnect.ahk, on from the start):
 	  if nobody answers), closes Wizard101 and starts it again as above.
 	  debug.log: "Reconnect: the game has been on a loading screen N minutes".
 	- "Client is out of date" after maintenance: it starts the launcher so it
-	  can patch (it fills in the launcher's login too - not tried yet).
+	  can patch (it fills in the launcher's login and clicks its PLAY! with
+	  the real mouse, the launcher brought to the front once you've left the
+	  PC alone 30 s - not tried yet).
 	- The servers down for maintenance ("Server has been brought down for
 	  maintenance"): that box has OK and no RECONNECT. After 20 minutes on it
 	  it closes Wizard101 and starts it again with your saved login (asking

@@ -367,7 +367,7 @@ class SettingsFileWiring(unittest.TestCase):
                 names['cftS.label'] = e['label']
                 out += ahk_text(adds[0], names, calls)
                 continue
-            if 'def' not in e or e['key'] == 'netpin':
+            if 'def' not in e or e['key'] in ('netpin', 'partysecret'):
                 continue
             v = stats.get(e['key'], e['def'])
             floor = stats.get(e['key'] + 'floor')
@@ -383,7 +383,7 @@ class SettingsFileWiring(unittest.TestCase):
 
     def check_saved(self, text, entries, stats):
         """every line of a saved file: ASCII, CRLF, a comment or a key:value line ParseStat reads - every setting
-        once (not netpin), its value as Stats has it (the floor for the mobs' reach)"""
+        once (not netpin, nor partysecret), its value as Stats has it (the floor for the mobs' reach)"""
         self.assertTrue(text.endswith('\r\n'))
         text.encode('ascii')
         self.assertFalse(text.startswith('\ufeff'))
@@ -402,7 +402,7 @@ class SettingsFileWiring(unittest.TestCase):
                 self.assertTrue(ln == '' or ln.startswith(';'), ln)
         want = {}
         for e in entries:
-            if 'def' in e and e['key'] != 'netpin':
+            if 'def' in e and e['key'] not in ('netpin', 'partysecret'):
                 v = stats.get(e['key'], e['def'])
                 floor = stats.get(e['key'] + 'floor')
                 if e['key'] in ('mobradius', 'mobbody') and isinstance(floor, (int, float)):
@@ -608,6 +608,35 @@ class SettingsFileWiring(unittest.TestCase):
             self.assertEqual(pin.sub('netpin [left out]', line), want)
         self.order(red, 'Bearer [left out]', 'netpin [left out]', 'return RegExReplace(')
 
+    def test_the_party_secret_never_in_the_log(self):
+        """the party secret as the network PIN: CfgApply's line says it changed, never its numbers; CfgCollect's note
+        leaves it out; Report a bug blanks one in a partysecret:123456789 line or an older "partysecret 0 -> N" - the
+        plain "secret" rule doesn't see it inside the word"""
+        ap = self.fn(self.cfg, 'CfgApply')
+        self.assertIn('capSaid := RegExReplace(capSaid, "(?<=, )partysecret [^,]* -> [^,]*", "partysecret changed")', ap)
+        self.order(ap, 'capList.Push([capS.key, capV]), capSaid .= ', '"partysecret changed"',
+                   'if (!capList.Length && !capFloor.Length)')
+        said = re.compile(r'(?<=, )partysecret [^,]* -> [^,]*')
+        self.assertEqual(said.sub('partysecret changed', 'Settings: healat 30 -> 40, partysecret 0 -> 123456789, '
+                                                         'netpin changed'),
+                         'Settings: healat 30 -> 40, partysecret changed, netpin changed')
+        co = self.fn(self.cfg, 'CfgCollect')
+        self.assertRegex(co, r'if \(ccS\.key != "partysecret"\)\s*if \(ccS\.key != "netpin"\)\s*'
+                             r'fixed \.= ", " ccS\.key " \(" ccS\.lo " to " ccS\.hi ": " ccV "\)"')
+        red = self.fn(code_of(os.path.join(AF, 'BugReport.ahk')), 'BugRedact')
+        m = re.search(r's := RegExReplace\(s, "i\)(\\bpartysecret[^"]*)", "partysecret \[left out\]"\)', red)
+        self.assertIsNotNone(m)
+        sec = re.compile(m.group(1), re.I)
+        for line, want in (('Settings saved (used from now on): partysecret 0 -> 123456789, healat 30 -> 40',
+                            'Settings saved (used from now on): partysecret [left out], healat 30 -> 40'),
+                           ('partysecret:123456789   ; ...the party secret',
+                            'partysecret [left out]   ; ...the party secret'),
+                           ('Settings: partysecret (0 to 999999999: 999999999)', 'Settings: partysecret [left out]'),
+                           ('Settings: partysecret changed', 'Settings: partysecret changed'),
+                           ('netpin 0 -> 5', 'netpin 0 -> 5')):
+            self.assertEqual(sec.sub('partysecret [left out]', line), want)
+        self.order(red, 'netpin [left out]', 'partysecret [left out]', 'return RegExReplace(')
+
     def test_write_tries_twice(self):
         """PlayerStats.txt replaced by its .tmp - once more after 200 ms if that fails (Cheat Engine's script
         reading it just then); still not: the .tmp gone, false"""
@@ -732,6 +761,9 @@ class SettingsFileWiring(unittest.TestCase):
         self.assertIn('for each, cftS in CfgList.Call()', tx)
         self.assertRegex(tx, r'if \(cftS\.key = "-"\)\s*\{\s*cftOut \.= [^\n]*\s*continue\s*\}')
         self.assertRegex(tx, r'if \(!cftS\.Has\("def"\) \|\| cftS\.key = "netpin"\)\s*continue')
+        # (nor the party secret)
+        self.assertRegex(tx, r'if \(cftS\.key = "partysecret"\)\s*continue')
+        self.order(tx, 'if (cftS.key = "partysecret")', 'cftV := Stats.Has(cftS.key)')
         self.assertRegex(tx, r'cftV := Stats\.Has\(cftS\.key\) \? Stats\[cftS\.key\] : cftS\.def\s*'
                              r'if \(\(cftS\.key = "mobradius" \|\| cftS\.key = "mobbody"\) && '
                              r'Stats\.Has\(cftS\.key "floor"\) && V1IsNum\(Stats\[cftS\.key "floor"\]\)\)\s*'
@@ -755,13 +787,14 @@ class SettingsFileWiring(unittest.TestCase):
         self.assertTrue(first[2].startswith('; '))
         self.assertIn('\r\n; ---- THE MOUSE AND WAITS ----\r\n', text)
         self.assertNotRegex(text, r'(?m)^netpin')
+        self.assertNotRegex(text, r'(?m)^partysecret')
 
     def test_save_as_lines_load_back(self):
         """the shipped PlayerStats.txt's settings saved: every line read by ParseStat (a port), each setting once
         with its value - quicksell:2 kept, the mobs' floor rather than the reach the bot learned on top"""
         stats = self.load_stats()
         stats.update({'quicksell': 2, 'gearswap': 2, 'mobradius': 450, 'mobradiusfloor': 300, 'mobbody': 130,
-                      'netpin': 4711, 'speedfactor': 2.5})
+                      'netpin': 4711, 'partysecret': 123456789, 'speedfactor': 2.5})
         text = self.save_text(self.entries, stats)
         lines, got = self.check_saved(text, self.entries, stats)
         self.assertEqual(got['quicksell'], 2)
@@ -769,9 +802,12 @@ class SettingsFileWiring(unittest.TestCase):
         self.assertEqual(got['mobbody'], 130)
         self.assertNotIn('netpin', got)
         self.assertNotIn('4711', text)
+        self.assertNotIn('partysecret', got)
+        self.assertNotIn('partysecret:', text)
+        self.assertNotIn('123456789', text)
         settings = [e for e in self.entries if 'def' in e]
         self.assertGreater(len(settings), 90)
-        self.assertEqual(len(got), len(settings) - 1)
+        self.assertEqual(len(got), len(settings) - 2)
         # (each a setting's line with its label after it, as a comment)
         for ln in lines:
             if ln and not ln.startswith(';'):
@@ -930,6 +966,8 @@ class SettingsFileWiring(unittest.TestCase):
         self.assertRegex(pa, r'for each, cfpS in CfgList\.Call\(\)\s*if \(cfpS\.Has\("def"\)\)\s*'
                              r'cfpBy\[cfpS\.key\] := cfpS')
         self.assertRegex(pa, r'if \(cfpKey = "netpin"\)\s*\{\s*cfpGot\.pin := 1\s*continue\s*\}')
+        self.assertRegex(pa, r'if \(cfpKey = "partysecret"\)\s*\{\s*cfpGot\.secret := 1\s*continue\s*\}')
+        self.order(pa, 'if (cfpKey = "netpin")', 'if (cfpKey = "partysecret")', 'if (!cfpBy.Has(cfpKey))')
         self.assertRegex(pa, r'if \(RegExMatch\(cfpKey, "floor\$"\) \|\| InStr\(cfpKey, "charid"\)\)\s*continue')
         # (but the mobs' reach's own floor line - what you set there, the reach line being what the bot widened it
         # to, as a PlayerStats.txt from another PC has it - taken as its value, last line deciding, in its range)
@@ -949,6 +987,7 @@ class SettingsFileWiring(unittest.TestCase):
         # (netpin is a CfgList setting - so it has to go before the lookup; mobradiusfloor isn't)
         keys = [e['key'] for e in self.entries if 'def' in e]
         self.assertIn('netpin', keys)
+        self.assertIn('partysecret', keys)
         self.assertFalse([k for k in keys if k.endswith('floor') or 'charid' in k])
 
     def test_load_checks(self):

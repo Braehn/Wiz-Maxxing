@@ -3,7 +3,9 @@
 ;
 ; Settings (PARTY): partyrole - Off, Leader (quests as now; waits while a follower is far, in another zone or not ready -
 ; partywaitdist, partywaitmax) or Follower (goes where the leader goes - partynear - instead of following its own quest
-; arrow; into the leader's battles; through the door the leader took). The party's port: partyport. This wizard's party
+; arrow; into the leader's battles; through the door the leader took). The party's port: partyport; its secret:
+; partysecret (the same on every PC, 0 none - the helper signs the party's messages with it; never sent or logged
+; itself, and a PC with another secret, or none, isn't in the party: "the party secret doesn't match"). This wizard's party
 ; name and (a follower) the leader PC's address: the tray menu's Party... window (party.ini - not secret: a name, an
 ; address), with the role and the battle part too (the same settings as Settings > PARTY's).
 ;
@@ -141,6 +143,10 @@ PartyTick()
 	;sent - the party as before)
 	if (PartyOrdersOn() && (role = "follower" || role = "leader"))
 		q .= "&orders=1" ((role = "leader" && PartyOrdersCanPlan()) ? "&plans=1" : "")
+	;(the party secret - Settings: partysecret, the same on every PC; 0 none: nothing signed, as before. To this PC's own
+	;helper only (VisionGet: 127.0.0.1), which signs the party's beats and answers with it - the secret itself never
+	;goes onto the network, and never into a log: VisionGet's log lines have a request's path without its query)
+	q .= "&secret=" V1Round(Stat("partysecret"))
 	ans := VisionGet(q, 600, true)
 	PartyAskAt := A_TickCount
 	if (ans = "")
@@ -161,7 +167,9 @@ PartyTick()
 			f.Push("")
 		if (f[1] = "party")
 			{
-			if (PartyRole != f[2] || PartyState != f[3])
+			;(said when its role or state changes - or its why does to the party secret's: a follower already unreachable
+			;for another reason stays so, and a leader stays serving - debug.log says the secret doesn't match)
+			if (PartyRole != f[2] || PartyState != f[3] || (PartyWhy != f[4] && InStr(f[4], "party secret")))
 				DebugLog("Party: " f[2] " - " f[3] (f[4] != "" ? " (" f[4] ")" : ""))
 			PartyRole := f[2], PartyState := f[3], PartyWhy := f[4]
 			}
@@ -905,7 +913,8 @@ PartyText()
 		t := ""
 		for each, m in PartyMembers
 			t .= (t = "" ? "" : ", ") (m.name != "" ? m.name : "?") " " (m.tp = "wait" ? "can't follow" : m.tp = "porting" ? "teleporting to you" : m.zone != V1At(PartyMe, "zone") ? "in another zone" : m.battle = 1 ? "in battle" : m.dist != "" ? m.dist " away" : "?")
-		return "leader - " (t = "" ? "no followers yet" : t) (PartyHolding != "" ? " (waiting: " PartyHolding ")" : "")
+		;(no followers, and a beat refused for the party secret in the last minute: the helper's why says so)
+		return "leader - " (t = "" ? "no followers yet" (PartyWhy != "" ? " - " PartyWhy : "") : t) (PartyHolding != "" ? " (waiting: " PartyHolding ")" : "")
 		}
 	L := PartyLeader
 	if (!IsObject(L))

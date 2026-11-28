@@ -237,6 +237,8 @@ CfgList()
 		, help: "Leader: quests as now, and waits while a follower is far, in another zone or not ready. Follower: goes where the leader goes instead of its own quest - to it, through the door it took, into its battles. Set this wizard's party name, and on a follower the leader PC's address, with the tray menu's Party.... The leader's PC asks once (Windows) to let Python through its firewall - allow it on Private networks."}))
 	list.Push(V1Obj({key: "partyport", label: "...the party's port", kind: "num", lo: 1024, hi: 65535, def: 47140
 		, help: "The leader's bot listens for its followers on this port of your home network; the same on every PC in the party."}))
+	list.Push(V1Obj({key: "partysecret", label: "...the party secret (0 = none)", kind: "num", lo: 0, hi: 999999999, def: 0
+		, help: "A number of your own (up to 9 digits), the same on every PC in the party: the bots sign their party messages with it, so no other device on your home network can join the party or take a follower's place. With one PC's secret not the same as another's (or set on one and 0 on the other), they don't party - the party's status and debug.log, on both PCs, say 'the party secret doesn't match - set the same party secret on every PC'. The PCs' clocks have to be right (a minute apart at most). It never goes onto the network itself, nor into debug.log or a settings file. 0: none - any bot on your home network can join, as before."}))
 	list.Push(V1Obj({key: "partynear", label: "...a follower stays this near the leader", kind: "num", lo: 80, hi: 2000, def: 250
 		, help: "A follower walks to within this many game units of the leader, and walks again once the leader is twice as far."}))
 	list.Push(V1Obj({key: "partywaitdist", label: "...the leader waits for one farther than", kind: "num", lo: 300, hi: 10000, def: 800
@@ -717,9 +719,11 @@ CfgCollect(&fixed)
 			if (ccV < ccS.lo || ccV > ccS.hi)
 				{
 				ccV := Max(ccS.lo, Min(ccS.hi, ccV))
-				;(not the network PIN: fixed goes into debug.log, whose end goes into a bug report - its box shows it)
-				if (ccS.key != "netpin")
-					fixed .= ", " ccS.key " (" ccS.lo " to " ccS.hi ": " ccV ")"
+				;(not the network PIN, nor the party secret: fixed goes into debug.log, whose end goes into a bug report -
+				;its box shows it)
+				if (ccS.key != "partysecret")
+					if (ccS.key != "netpin")
+						fixed .= ", " ccS.key " (" ccS.lo " to " ccS.hi ": " ccV ")"
 				GuiCtrlFromHwnd(ccC).Value := ccV
 				}
 			}
@@ -762,6 +766,8 @@ CfgApply(pairs, source, note := "")
 		;(the network PIN said changed, never its numbers: debug.log's end goes into a bug report - BugReport.ahk)
 		capList.Push([capS.key, capV]), capSaid .= ", " capS.key (capS.key = "netpin" ? " changed" : " " capOld " -> " capV), capBy[capS.key] := capS
 		}
+	;(the party secret said changed too, never its numbers - as the network PIN)
+	capSaid := RegExReplace(capSaid, "(?<=, )partysecret [^,]* -> [^,]*", "partysecret changed")
 	if (!capList.Length && !capFloor.Length)
 		return CfgUncritical(capWas, true)
 	;(the mobs' reach you set yourself: the least the shrink after quiet walking comes back down to - Vision.ahk

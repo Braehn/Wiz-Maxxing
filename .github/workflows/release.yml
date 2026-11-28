@@ -52,6 +52,27 @@ jobs:
         with:
           persist-credentials: false
 
+      # (the Python suite - AutoFarmer\vision's tests, no game needed - REPORT ONLY for now: a failure shows in the run but
+      # doesn't stop the release (continue-on-error). Once it's green on this runner, drop continue-on-error and it blocks.
+      # lupa runs CheatEngine\wiz-maxxing.lua's scenarios (WIZ_MAXXING_NEED_LUA=1: missing lupa fails them, never skips).
+      # The versions the suite is green with on the dev PC - 2026-11-28)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run the Python tests (report only)
+        continue-on-error: true
+        shell: pwsh
+        working-directory: AutoFarmer\vision
+        env:
+          WIZ_MAXXING_NEED_LUA: "1"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          python -m pip install --disable-pip-version-check numpy==2.5.5 pillow==13.0.0 lupa==2.8
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed ($LASTEXITCODE)" }
+          python -m unittest discover -p "test_*.py"
+          if ($LASTEXITCODE -ne 0) { throw "The Python tests failed ($LASTEXITCODE) - reported only: the release goes on" }
+
       - name: Check the version
         shell: pwsh
         env:

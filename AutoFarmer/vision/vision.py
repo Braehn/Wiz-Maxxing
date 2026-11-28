@@ -5256,6 +5256,12 @@ def refused_said(why, path):
     REFUSED.update(at=now, n=0)
 
 
+def shown_path(path):
+    """a request's path for vision.log: the party secret (/party's secret=) and the network PIN (/net's pin=) shown as
+    - (README, party.py: never in a log - vision.log goes into bug reports)"""
+    return re.sub(r'([?&](?:secret|pin)=)[^&]*', r'\1-', path)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -5684,8 +5690,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/party':
                 # (AutoFarmer's party settings and state in - role, name, leader, port, battle, hp, ready, walk, bot,
                 # loading, hold, brole, wiz, school, hits, hitr, plan, lasthit, tp, tpwhy, hitat, seat, orders, plans
-                # (partyorders: 1 - plans the leader's, while it can plan); the party as this PC sees it out: party|..,
-                # me|.., leader|.., member|.. - party.py)
+                # (partyorders: 1 - plans the leader's, while it can plan), secret (never logged: an ERR line below
+                # shows it as -); the party as this PC sees it out: party|.., me|.., leader|.., member|.. - party.py)
                 return self.reply('\n'.join(party().update(q)))
             if u.path in ('/cards', '/badge'):
                 x1, y1, x2, y2 = (int(round(float(q[k]))) for k in ('x1', 'y1', 'x2', 'y2'))
@@ -5708,7 +5714,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply('\n'.join(lines))
             return self.reply('ERR unknown request ' + u.path, 404)
         except Exception as e:  # noqa: BLE001 - any problem goes back to AutoFarmer, which falls back
-            log(f'ERR {self.path}: {e!r}')
+            # (the party secret and the network PIN in the request shown as - : vision.log goes into bug reports)
+            log(f'ERR {shown_path(self.path)}: {e!r}')
             return self.reply('ERR ' + repr(e), 500)
         finally:
             if gated:
@@ -5745,7 +5752,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(REC.post(q, body) if REC is not None else 'off')
         except Exception as e:  # noqa: BLE001 - the bot never waits on this
             if not self.path.startswith('/rec'):
-                log(f'ERR {self.path}: {e!r}')
+                log(f'ERR {shown_path(self.path)}: {e!r}')
             try:
                 return self.reply('ERR ' + repr(e), 500)
             except Exception:  # noqa: BLE001

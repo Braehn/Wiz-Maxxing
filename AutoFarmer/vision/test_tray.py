@@ -428,7 +428,7 @@ class TrayWiring(unittest.TestCase):
             self.assertNotRegex(self.fn(code, name), r'GameInTray\s*:=', name)
         # (Reconnect's click on RECONNECT with the game brought to the front: not on the window behind, none said)
         self.assertRegex(self.fn(self.rc, 'RcFrontClick'),
-                         r'Sleep\(150\)\s*if \(GameInTray\)\s*btn := ""\s*else\s*Click\(\)\s*Sleep\(150\)\s*'
+                         r'Sleep\(150\)\s*if \(GameInTray \|\|[^\n]*\)\s*btn := ""[^\n]*\s*else\s*Click\(\)\s*Sleep\(150\)\s*'
                          r'MouseLockOff\("login"\)')
         # (a global, declared - so the reads above find it)
         self.assertIn('global GameInTray := 0', self.fn(self.af, 'AutofarmerBlank'))

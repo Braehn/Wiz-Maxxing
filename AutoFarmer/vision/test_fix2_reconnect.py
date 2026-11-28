@@ -13,7 +13,7 @@ field put on the Password box); the read-back says how much it read, never what;
 any "account"; a message box while logging in with another Wizard101 open taken as this one's only when the game's memory
 shows one up; the game the bot started itself not taken for closed while the picked main (Alt+M) is gone; no bringing the
 game to the front while the PC's screen is locked or its remote session disconnected, and "couldn't bring the game to the
-front" said once per state; the game's log read quietly while the bot's off (ReconnectOff); the Network tab's picture not
+front" said at most once a minute (RcFrontGame); the game's log read quietly while the bot's off (ReconnectOff); the Network tab's picture not
 loaded again while it's the same."""
 import os
 import re
@@ -96,8 +96,8 @@ class LoginOrder(unittest.TestCase):
         cls.start = code(function(cls.rc, 'RcStartStep'))
 
     def steps(self):
-        marks = ['RcLoginTest(rcField, gameWin, &rcBg, rcGoAt, rcFront, &rcHalt, &rcRead)', 'RcChars(gameWin, loginUser)',
-                 'RcLoginFocus(rcPwAt, "Password")', 'RcChars(gameWin, "xqz")', 'RcChars(gameWin, "", 3)',
+        marks = ['RcLoginTest(rcField, gameWin, rcGoAt, rcFront, &rcHalt, &rcRead, &rcTestSent)', 'RcChars(gameWin, loginUser)',
+                 'RcLoginFocus(rcPwAt, "Password", &rcPwWhy)','RcChars(gameWin, "xqz")', 'RcChars(gameWin, "", 3)',
                  'RcChars(gameWin, loginPass)', 'RcChars(gameWin, Chr(13))', 'RcSet("login"']
         at = [self.start.find(m) for m in marks]
         for m, i in zip(marks, at):
@@ -124,7 +124,7 @@ class LoginOrder(unittest.TestCase):
         # (after the test, before anything of the login)
         seg = self.start[at[0]:at[1]]
         self.assertIn('if (rcHalt != "")', seg)
-        self.assertIn('return RcLoginCut(rcHalt)', seg)
+        self.assertIn('return RcLoginCut(rcHalt, rcTestSent)', seg)
 
     def test_halt_starts_after_the_idle_check(self):
         idle = self.start.index('if (RcGameActive() && UserIdle() < (RcBoxFound ? 30000 : 3000))')
@@ -192,7 +192,7 @@ class LoginOrder(unittest.TestCase):
     def test_the_test_halts_too(self):
         t = code(function(self.rc, 'RcLoginTest'))
         # (before the click too - the guard's reads take a while: review 2.3 - and after it, before zq7)
-        focus = t.index('RcLoginFocus(field)')
+        focus = t.index('RcLoginFocus(field, "Account", &halt)')
         self.assertLess(t.index('halt := RcLoginHalt(goAt, front)'), focus)
         after = t[focus:]
         self.assertLess(after.index('halt := RcLoginHalt(goAt, front)'), after.index('RcChars(gameWin, "zq7")'))
@@ -207,10 +207,17 @@ class LoginOrder(unittest.TestCase):
 
     def test_field_clicked_near_its_right_end(self):
         f = code(function(self.rc, 'RcLoginFocus'))
-        self.assertIn('rcPx := (what = "OK") ? field.cx : Max(field.cx, field.x + field.w - Max(4, field.h // 2)), rcPy := field.cy', f)
-        self.assertIn('return RcClick(rcPx, rcPy,', f)
-        self.assertIn('MouseMove(rcPx, rcPy, 0)', f)
+        # (the place worked out in RcFocusAt, clicked with the real mouse on the game in front - RcRealClick -, never a
+        # click posted to it in the background)
+        self.assertIn('px := (what = "OK") ? field.cx : Max(field.cx, field.x + field.w - Max(4, field.h // 2)), py := field.cy',
+                      code(function(self.rc, 'RcFocusAt')))
+        self.assertIn('rcDesc := RcFocusAt(field, what, &rcPx, &rcPy)', f)
+        self.assertIn('if (RcRealClick(rcPx, rcPy, gameWin, rcDesc))', f)
+        self.assertIn('MouseMove(px, py, 0)', code(function(self.rc, 'RcRealClick')))
         self.assertNotIn('MouseMove(field.cx', f)
+        rc = code(self.rc)
+        self.assertNotRegex(rc, r'PostMessage\(\s*0x20[12]')
+        self.assertNotRegex(rc, r'\bRcClick\(')
 
     def test_nothing_read_logged(self):
         d = code(function(self.rc, 'RcLineDist'))
@@ -339,9 +346,11 @@ class Reconnect(unittest.TestCase):
         d = code(function(self.rc, 'RcDeskOk'))
         self.assertIn('DllCall("OpenInputDesktop", "UInt", 0, "Int", 0, "UInt", 0x0100, "Ptr")', d)
         self.assertIn('DllCall("CloseDesktop", "Ptr", rcDesk)', d)
-        fc = code(function(self.rc, 'RcFrontClick'))
-        self.assertIn('if (failSaidAt != RcStateAt)', fc)
-        self.assertIn('static failSaidAt := ""', fc)
+        g = code(function(self.rc, 'RcFrontGame'))
+        self.assertIn('static failSaidAt := 0', g)
+        self.assertIn('if (!failSaidAt || A_TickCount - failSaidAt >= 60000)', g)
+        self.assertIn('!RcDeskOk()', g)
+        self.assertIn('if (!RcFrontGame(gameWin, what))', code(function(self.rc, 'RcFrontClick')))
 
     def test_login_box_words_not_logged(self):
         fw = code(function(self.rc, 'RcFindWord'))

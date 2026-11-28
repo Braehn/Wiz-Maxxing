@@ -23,7 +23,8 @@
 ; its resists from the battles recorded and its spells from the wiki) with each deck for bosses - logged, and the one
 ; most likely to win it picked (DeckBetter).
 
-;The decks ([{id, file, name, school, eqset, when: {default, collect, boss, dungeon, farm}, priority, vals: {key: value}}]),
+;The decks ([{id, file, name, school, eqset, when: {default, collect, boss, dungeon, farm}, priority, vals: {key: value},
+;game, learned, bossname, char (the character a deck from the game was read on)}]),
 ;the one in use ("" none - your Settings as they are) and why, read again soon (an edit on the tab), when an Equipment Set
 ;was last pressed, the battle it was picked for, the Cards tab's view (0 the hand, else a deck's number in DeckList)
 global DeckList, DeckNow, DeckWhy, DeckDirty, DeckEqAt, DeckDuel, DeckView
@@ -164,7 +165,7 @@ DeckWhenOf(text)
 DeckLoad(file)
 	{
 	SplitPath(file, , , , &id)
-	d := V1Obj({id: id, file: file, name: id, school: "any", eqset: 0, when: V1Obj(), priority: 0, vals: V1Obj(), game: "", learned: "", bossname: ""})
+	d := V1Obj({id: id, file: file, name: id, school: "any", eqset: 0, when: V1Obj(), priority: 0, vals: V1Obj(), game: "", learned: "", bossname: "", char: ""})
 	allowed := V1Obj()
 	for i, k in DeckKeys()
 		allowed[k] := 1
@@ -191,6 +192,10 @@ DeckLoad(file)
 				d.game := RegExMatch(Trim(m[2]), "i)^[0-9a-f]{1,16}$") ? StrLower(Trim(m[2])) : ""
 			else if (m[1] = "learned")
 				d.learned := RegExReplace(StrLower(m[2]), "[^a-z0-9,!]")
+			;(2026-11-28: the character that in-game deck was read from - StatsCharID; the decks folder is every character's,
+			;and an in-game deck and its Equipment Set are one character's. Older versions skip the line)
+			else if (m[1] = "char")
+				d.char := RegExMatch(Trim(m[2]), "^[\w-]{1,40}$") ? Trim(m[2]) : ""
 			;(v1.0.0: the boss it's for by name - "Kraken", several with a comma between - DeckPick: its deck for that boss, a
 			;cheat-aware profile set with the deck's settings; edited in the file for now - older versions skip the line)
 			else if (m[1] = "bossname")
@@ -234,6 +239,7 @@ DeckSave(d)
 	text := "; Wiz-Maxxing deck (the dashboard's Cards tab). A setting not here: your Settings' (your school's, then the plain one)`r`n"
 		. "name|" d.name "`r`nschool|" d.school "`r`neqset|" d.eqset "`r`nwhen|" w "`r`npriority|" d.priority "`r`n"
 		. (d.game != "" ? "game|" d.game "`r`n" : "") (d.learned != "" ? "learned|" d.learned "`r`n" : "") (d.bossname != "" ? "bossname|" d.bossname "`r`n" : "")
+		. (d.char != "" ? "char|" d.char "`r`n" : "")
 	for i, k in DeckKeys()
 		if (d.vals.Has(k))
 			text .= k ":" d.vals[k] "`r`n"
@@ -264,8 +270,10 @@ DeckById(id)
 ;a boss among its enemies by the game's memory - or, that not read, the boss ahead it was walked into - or a boss ahead
 ;still held, its deck's Equipment Set the one on in the game: a fight on the way to it plays the cards that are in hand;
 ;out of battle, the bot on: a boss ahead - DeckBossLook), a collect goal's, farming's (loop or lore mode), a dungeon
-;run's, anything else's - none: your Settings as they are. Of several for the same, the highest priority. noBoss: as if
-;there were no boss (the deck an Elite is measured against - DeckBestHit)
+;run's, anything else's - none: your Settings as they are. Of several for the same, the highest priority - at the same
+;one, but for a boss, a deck from the game (this character's) with its Equipment Set over one with no set (DeckBetter:
+;its set put on by DeckEquip, out of battle with you away). noBoss: as if there were no boss (the deck an Elite is
+;measured against - DeckBestHit)
 DeckPick(inBattle, noBoss := false)
 	{
 	if (!IsObject(DeckList) || !DeckList.Length)
@@ -314,7 +322,9 @@ DeckPick(inBattle, noBoss := false)
 		{
 		if (!use[2])
 			continue
-		best := "", dpNamed := 0
+		;(dpTie: the deck with no Equipment Set a deck from the game with one beat at the same priority - DeckBetter's
+		;"set"; "" none - said in why, so the log's "Deck: ..." line tells it)
+		best := "", dpNamed := 0, dpTie := "", dpHow := ""
 		;(v1.0.0: for a boss, a deck for it by name first - its bossname| line, "bosses" ticked or not)
 		if (use[1] = "boss" && dpBoss != "")
 			for j, d in DeckList
@@ -322,8 +332,8 @@ DeckPick(inBattle, noBoss := false)
 					best := d, dpNamed := 1
 		if (!IsObject(best))
 			for j, d in DeckList
-				if (d.when[use[1]] && DeckFits(d, sch) && DeckBetter(d, best, use[1]))
-					best := d
+				if (d.when[use[1]] && DeckFits(d, sch) && DeckBetter(d, best, use[1], &dpHow, inBattle))
+					dpTie := dpHow = "set" ? best.name : "", best := d
 		;(a boss ahead held in a battle it isn't in: its deck's settings only while its in-game deck is on - the set put
 		;on last, DeckEquip's; another set on: the deck for what this battle is)
 		if (use[1] = "boss" && bossHeld && IsObject(best))
@@ -336,7 +346,8 @@ DeckPick(inBattle, noBoss := false)
 				continue
 			}
 		if (IsObject(best))
-			return V1Obj({deck: best, why: use[3] (dpNamed ? " - its deck by name" : ""), boss: use[1] = "boss" ? 1 : 0})
+			return V1Obj({deck: best, why: use[3] (dpNamed ? " - its deck by name" : "")
+				. (dpTie != "" ? " - from the game with its Equipment Set " best.eqset ", over " dpTie " at the same priority" : ""), boss: use[1] = "boss" ? 1 : 0})
 		}
 	return V1Obj({deck: "", why: "no deck for this"})
 	}
@@ -382,13 +393,14 @@ DeckNamedFor(d, name)
 
 ;(v1.0.0) A boss deck held in a battle may have its settings only while its in-game deck is the one on: it has an Equipment
 ;Set and that's the one put on last (DeckEquip's dashboard.ini [decks] eqset<CharID>), or none was put on yet (v1's blank -
-;DeckPick's rule for a deck for bosses)
-DeckHeldOn(d)
+;DeckPick's rule for a deck for bosses). known: none on record is no (DeckBetter's set rule - a set never pressed, or a
+;press just before the battle DeckRound took off the record: the cards in hand aren't known to be its)
+DeckHeldOn(d, known := false)
 	{
 	if (!d.eqset)
 		return false
 	dhoSet := Trim(IniRead(A_ScriptDir "\dashboard.ini", "decks", "eqset" (V1IsFunc("StatsCharID") ? StatsCharID.Call() : ""), ""))
-	return dhoSet = "" || dhoSet = d.eqset
+	return dhoSet = "" ? !known : dhoSet = d.eqset
 	}
 
 ;A deck is for this wizard: its school, or any (school not known: only an 'any' one)
@@ -1299,7 +1311,7 @@ DeckAddCopy(thisLabel)
 		}
 	DeckId := DeckNewId()
 	if (thisLabel = "DeckCopyClick" && IsObject(DeckEdit))
-		DeckD := DeckCopy(DeckFormRead()), DeckD.name := SubStr(DeckD.name " copy", 1, 30), DeckD.game := "", DeckD.learned := ""
+		DeckD := DeckCopy(DeckFormRead()), DeckD.name := SubStr(DeckD.name " copy", 1, 30), DeckD.game := "", DeckD.learned := "", DeckD.char := ""
 	else
 		DeckD := V1Obj({name: "New deck", school: "any", eqset: 0, when: V1Obj(), priority: 0, vals: V1Obj()})
 	DeckD.id := DeckId, DeckD.file := DeckDir() "\" DeckId ".txt"
@@ -1467,6 +1479,8 @@ DeckLearnOne(L, &isNew := false, sets := "", manual := false)
 	{
 	isNew := false
 	dloD := ""
+	;(the character it's read on - char| in the deck's file: DeckBetter's set rule only there)
+	dloWho := V1IsFunc("StatsCharID") ? StatsCharID.Call() : ""
 	for dloI, dloX in DeckList
 		if (dloX.game = L.gid)
 			dloD := dloX
@@ -1488,7 +1502,7 @@ DeckLearnOne(L, &isNew := false, sets := "", manual := false)
 			return "full"
 		dloId := DeckNewId()
 		dloD := V1Obj({id: dloId, file: DeckDir() "\" dloId ".txt", name: L.name, school: L.school != "" ? L.school : "any", eqset: L.eqset
-			, when: DeckWhenOf(L.when), priority: 0, vals: V1Obj(), game: L.gid, learned: ""})
+			, when: DeckWhenOf(L.when), priority: 0, vals: V1Obj(), game: L.gid, learned: "", char: dloWho})
 		isNew := true
 		;(on the list now: the six counted with it - DeckLoadAll reads them all again after)
 		DeckList.Push(dloD)
@@ -1508,6 +1522,10 @@ DeckLearnOne(L, &isNew := false, sets := "", manual := false)
 			dloSay.Push(dloD.name "'s Equipment Set " dloD.eqset " -> none (" L.name " is in none now)"), dloD.eqset := 0
 		if (dloD.school = "any" && L.school != "" && L.school != "any")
 			dloD.school := L.school, dloSay.Push(dloD.name " is for " L.school)
+		;(read on this character - one learned before char| was kept, or a deck of yours just linked: its set picked over a
+		;deck with no set here, not on another)
+		if (dloWho != "" && dloD.char != dloWho)
+			dloD.char := dloWho, dloSay.Push(dloD.name " is this character's (its Equipment Set picked over a deck with no set here)")
 		}
 	;(its settings: a learned one set or changed; a learned one the cards don't call for now cleared; yours never touched)
 	dloLearned := V1Obj(), dloNo := V1Obj()
@@ -1726,9 +1744,17 @@ DeckBeatWin(d)
 	}
 
 ;d is a better pick than best for use: a higher priority - for a boss, first a clearly better chance to win it (5 points
-;or more in the simulator, both simulated against it: DeckBeatWin)
-DeckBetter(d, best, use)
+;or more in the simulator, both simulated against it: DeckBeatWin). At the same priority, but for a boss (its own rules
+;as they were), a deck from the game with its Equipment Set (game| and eqset - DeckEquip puts its in-game deck on, its
+;gear, pet and mount with it) over one with no set (2026-11-28, "Prefer decks with a set": the Small deck, first in the
+;list, won every tie - a deck learned from the game, priority 0 too, was never used, nor the settings its cards call
+;for). Only on the character it was read from (char| - the decks folder is every character's, an in-game deck and its
+;set one character's: on another, Ctrl+1 put that one's own set 1 on). In a battle (inBattle) only while its set is on
+;record as the one put on last (DeckHeldOn known - none on record: the cards in hand aren't known to be its; another set
+;on: the one with no set, as before). how: "set" when that won it (DeckPick says so)
+DeckBetter(d, best, use, &how := "", inBattle := false)
 	{
+	how := ""
 	if (!IsObject(best))
 		return true
 	if (use = "boss")
@@ -1737,7 +1763,22 @@ DeckBetter(d, best, use)
 		if (dbW1 != "" && dbW2 != "" && Abs(dbW1 - dbW2) >= 0.05)
 			return dbW1 > dbW2
 		}
+	if (use != "boss" && d.priority = best.priority && d.game != "" && d.eqset && !best.eqset && DeckMine(d)
+		&& (!inBattle || DeckHeldOn(d, true)))
+		{
+		how := "set"
+		return true
+		}
 	return d.priority > best.priority
+	}
+
+;Deck d was read from the game on the character logged in now (its char| line - StatsCharID; either not known: no)
+DeckMine(d)
+	{
+	if (d.char = "")
+		return false
+	dmWho := V1IsFunc("StatsCharID") ? StatsCharID.Call() : ""
+	return dmWho != "" && dmWho = d.char
 	}
 
 ;The Cards tab's line under a deck's damage: the simulator's last verdict for it ("" none), or that it isn't linked
@@ -1748,7 +1789,11 @@ DeckBeatLine(d)
 	if (d.game = "")
 		return "`nNot linked to an in-game deck - From game reads yours (the battle simulator needs its cards)"
 	dblL := RegExReplace(RegExReplace(d.learned, "(^|,)![a-z0-9]+"), "^,+")
+	;(with its Equipment Set: picked over a deck with no set at the same priority - DeckBetter, on the character it was read
+	;from, not for a boss - and that set put on)
 	return "`nLinked to its in-game deck (" d.game ") - learned from its cards: " (dblL != "" ? StrReplace(dblL, ",", ", ") : "nothing to set")
+		. (d.eqset ? ". At the same priority it's picked over a deck with no set (Ctrl+" d.eqset " put on), not for a boss"
+		. (DeckMine(d) ? "" : " - on the character it was read from (From game on that one)") : "")
 	}
 
 ;---- Decks matched to the zone's enemies (v1.0.0, TODO goal 3 - Settings: deckzone, off; not tried in the game) ----
@@ -1771,7 +1816,9 @@ DeckForZone(p, inBattle := false)
 	static dfzZone := "", dfzAt := 0, dfzAns := "", dfzSaid := "", dfzWait := 0
 	if (!Stat("deckzone") || !BotOn || !IsObject(DeckList) || V1At(p, "boss") || !VisionOn || !Stat("navmem") || dualmode == 1)
 		return p
-	if (InStr(p.why, "pinned") || InStr(p.why, "dungeon run"))
+	;(by how why begins - DeckPick's reason, not what follows it: a deck's name after it, "over <deck> at the same
+	;priority", isn't taken for one - 2026-11-28 review: a deck named "Dungeon run" lost a tie and turned this off)
+	if (RegExMatch(p.why, "^(pinned|the dungeon run|a dungeon run)"))
 		return p
 	dfzZ := V1IsFunc("WalkZone") ? WalkZone.Call() : ""
 	if (dfzZ = "")

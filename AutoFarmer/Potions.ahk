@@ -1150,19 +1150,23 @@ PotionClickAt(x, y, after, since)
 
 ;No "Crown" read in a box r px round a click (260 at UI 1.144 when r is "") - false if there is one (said: logAs in debug.log,
 ;who in the tray, where and how in the "crowns" alert, alertTitle its title), or if the OCR couldn't run there (ErrorLevel:
-;it can't be sure there's none). A read that found no words at all (nothing there to read, or text the OCR can't make
-;out) is taken as no Crown - said in debug.log: the shops' own checks in the game's memory and their window's words are
-;the other guards (PotionBuyHere, quick sell's QsConfirmOk); a recorded click (PotionReplay) has only this one. The
+;it can't be sure there's none) - a screen capture that failed among them (Ocr.ahk OcrRect: no input desktop - the PC locked,
+;Remote Desktop disconnected - or a BitBlt / StretchBlt that failed; said with why in debug.log). A read that worked and
+;found no words at all (nothing there to read, or text the OCR can't make out) is taken as no Crown - said in debug.log
+;(the user's call, 2026-11-28: quick sell's and potion buying's tight boxes often hold no words): the shops' own checks in
+;the game's memory and their window's words are the other guards (PotionBuyHere, quick sell's QsConfirmOk); a recorded
+;click (PotionReplay) has only this one. The
 ;potion run's, quick sell's (QuickSell.ahk) and the party teleport's (Party.ahk)
 NoCrownsNear(x, y, r := "", logAs := "Potions", who := "The potion run", where := "by the potion seller", how := "it only buys with gold", alertTitle := "potion run stopped")
 	{
 	;(v1: UiScale or r not a number - Round of a blank 0: a box that can't be read, so no click)
 	r := (r = "" || V1Le(r, 0)) ? V1Round(V1Mul(260, UiScale)) : V1Round(r)
 	text := OcrRect(Max(GameLeft, x - r), Max(GameTop, y - r), 2 * r, 2 * r, "en", 1)
-	;(the screen couldn't be read there: no click - it can't be sure there's no Crown)
+	;(the screen couldn't be read there - the capture failed, or the OCR couldn't run: no click - it can't be sure there's no
+	;Crown. Why, from OcrRect's ErrorLevel, in the line)
 	if (ErrorLevel)
 		{
-		DebugLog(logAs ": the screen round the next click couldn't be read - not clicking, stopping (gold only)")
+		DebugLog(logAs ": the screen round the next click couldn't be read (" ErrorLevel ") - not clicking, stopping (gold only)")
 		return false
 		}
 	if (RegExMatch(text, "i)cr[o0]wn"))

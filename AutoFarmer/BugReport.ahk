@@ -270,6 +270,9 @@ BugRedact(s)
 	;(the network PIN: "netpin 0 -> 1234" and "netpin (0 to 99999999: 99999999)" as the Settings window's Save logged
 	;them before v1.10.0, or a netpin:1234 line)
 	s := RegExReplace(s, "i)\bnetpin\b(?:\s*\(-?\d+ to -?\d+: -?\d+\)|[\s:]*-?\d+(?:\s*->\s*-?\d+)?)", "netpin [left out]")
+	;(the party secret the same way - the bot never logs it, but a partysecret:123456789 line pasted in, or one in the
+	;older "partysecret 0 -> N" style: the plain "secret" rule below doesn't see it inside the word)
+	s := RegExReplace(s, "i)\bpartysecret\b(?:\s*\(-?\d+ to -?\d+: -?\d+\)|[\s:]*-?\d+(?:\s*->\s*-?\d+)?)", "partysecret [left out]")
 	return RegExReplace(s, "i)\b(password|passwd|pwd|token|secret)(\s*[=:]\s*)\S+", "$1$2[left out]")
 	}
 

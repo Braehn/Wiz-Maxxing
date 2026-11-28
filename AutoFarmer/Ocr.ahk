@@ -24,6 +24,9 @@
 ;                 Filters pixel by pixel in script code, so keep the rectangle small.
 ;  Returns the recognized lines joined by `n ("" when nothing was recognized).
 ;  On failure returns "" and ErrorLevel holds a message; ErrorLevel = 0 on success.
+;  A screen capture that failed is a failure too (ErrorLevel "OcrRect: screen capture failed ..."): no input
+;  desktop (the PC locked, Remote Desktop disconnected, a UAC prompt) or a BitBlt / StretchBlt that returned 0 -
+;  not "" with ErrorLevel 0, which stays a capture that worked and had no words in it.
 ;  The WinRT factories and the OcrEngine (per language) are created once and cached.
 ;
 ;  Example:
@@ -138,6 +141,17 @@ OcrRect(x, y, w, h, lang := "en", scale := 1, &lineRects := "", redOnly := 0)
             }
             ox := (bw - sw) // 2, oy := (bh - sh) // 2
 
+            ; no input desktop (the PC locked, its Remote Desktop session disconnected, a UAC prompt): the
+            ; screen can't be seen from here - a capture now is black or fails, not "no words there"
+            ; (DESKTOP_SWITCHDESKTOP, as Reconnect.ahk RcDeskOk and Walker.ahk's speed key ask)
+            hDesk := DllCall("OpenInputDesktop", "UInt", 0, "Int", 0, "UInt", 0x0100, "Ptr")
+            if (!hDesk)
+            {
+                err := "OcrRect: screen capture failed - no input desktop (the PC locked, Remote Desktop disconnected, a UAC prompt?)"
+                break
+            }
+            DllCall("CloseDesktop", "Ptr", hDesk)
+
             bi := Buffer(40, 0)                                        ; BITMAPINFOHEADER
             NumPut("UInt", 40, bi, 0), NumPut("Int", bw, bi, 4), NumPut("Int", -bh, bi, 8)   ; -height = top-down
             NumPut("UShort", 1, bi, 12), NumPut("UShort", 32, bi, 14)        ; 1 plane, 32 bpp, BI_RGB
@@ -146,7 +160,7 @@ OcrRect(x, y, w, h, lang := "en", scale := 1, &lineRects := "", redOnly := 0)
             hbm := DllCall("CreateDIBSection", "Ptr", hdcMem, "Ptr", bi.Ptr, "UInt", 0, "Ptr*", &pBits, "Ptr", 0, "UInt", 0, "Ptr")
             if (!hdcScreen || !hdcMem || !hbm || !pBits)
             {
-                err := "OcrRect: GDI capture setup failed"
+                err := "OcrRect: screen capture failed - GDI setup (GetDC / CreateCompatibleDC / CreateDIBSection)"
                 break
             }
             obm := DllCall("SelectObject", "Ptr", hdcMem, "Ptr", hbm, "Ptr")
@@ -156,31 +170,37 @@ OcrRect(x, y, w, h, lang := "en", scale := 1, &lineRects := "", redOnly := 0)
                 bi1 := Buffer(40, 0)
                 NumPut("UInt", 40, bi1, 0), NumPut("Int", w, bi1, 4), NumPut("Int", -h, bi1, 8)
                 NumPut("UShort", 1, bi1, 12), NumPut("UShort", 32, bi1, 14)
-                pBits1 := 0, obm1 := 0
+                pBits1 := 0, obm1 := 0, blitErr := ""
                 hdc1 := DllCall("CreateCompatibleDC", "Ptr", hdcScreen, "Ptr")
                 hbm1 := hdc1 ? DllCall("CreateDIBSection", "Ptr", hdc1, "Ptr", bi1.Ptr, "UInt", 0, "Ptr*", &pBits1, "Ptr", 0, "UInt", 0, "Ptr") : 0
                 if (hbm1 && pBits1)
                 {
                     obm1 := DllCall("SelectObject", "Ptr", hdc1, "Ptr", hbm1, "Ptr")
-                    DllCall("BitBlt", "Ptr", hdc1, "Int", 0, "Int", 0, "Int", w, "Int", h
-, "Ptr", hdcScreen, "Int", x, "Int", y, "UInt", 0x00CC0020)
+                    ; (a BitBlt that returned 0 copied nothing: no filter, no OCR - hdc1/hbm1 freed below first)
+                    if (!DllCall("BitBlt", "Ptr", hdc1, "Int", 0, "Int", 0, "Int", w, "Int", h
+, "Ptr", hdcScreen, "Int", x, "Int", y, "UInt", 0x00CC0020))
+                        blitErr := "OcrRect: screen capture failed - BitBlt (red filter) " _OcrHex(A_LastError)
                     DllCall("GdiFlush")
-                    Loop w * h
+                    if (blitErr = "")
                     {
-                        px := pBits1 + (A_Index - 1) * 4, c := NumGet(px + 0, "UInt")
-                        cr := (c >> 16) & 0xFF, cg := (c >> 8) & 0xFF, cb := c & 0xFF
-                        keep := (redOnly = 2) ? (cr < 90 && cg < 90 && cb < 90)
-                              : (redOnly = 3) ? (cr > 195 && cg > 195 && cb > 195)
-                              : (redOnly = 4) ? (cr > 170 && cg > 140 && cb < 130 && cr - cb > 70)
-                              : (redOnly = 5) ? (cg > 170 && cg - cr > 70 && cg - cb > 70)
-                              : (cr > 100 && cr - cg > 45 && cr - cb > 30)
-                        NumPut("UInt", keep ? 0 : 0xFFFFFF, px + 0)
+                        Loop w * h
+                        {
+                            px := pBits1 + (A_Index - 1) * 4, c := NumGet(px + 0, "UInt")
+                            cr := (c >> 16) & 0xFF, cg := (c >> 8) & 0xFF, cb := c & 0xFF
+                            keep := (redOnly = 2) ? (cr < 90 && cg < 90 && cb < 90)
+                                  : (redOnly = 3) ? (cr > 195 && cg > 195 && cb > 195)
+                                  : (redOnly = 4) ? (cr > 170 && cg > 140 && cb < 130 && cr - cb > 70)
+                                  : (redOnly = 5) ? (cg > 170 && cg - cr > 70 && cg - cb > 70)
+                                  : (cr > 100 && cr - cg > 45 && cr - cb > 30)
+                            NumPut("UInt", keep ? 0 : 0xFFFFFF, px + 0)
+                        }
+                        DllCall("PatBlt", "Ptr", hdcMem, "Int", 0, "Int", 0, "Int", bw, "Int", bh, "UInt", 0x00FF0062)   ; WHITENESS
+                        DllCall("SetStretchBltMode", "Ptr", hdcMem, "Int", 4)                    ; HALFTONE
+                        DllCall("SetBrushOrgEx", "Ptr", hdcMem, "Int", 0, "Int", 0, "Ptr", 0)
+                        if (!DllCall("StretchBlt", "Ptr", hdcMem, "Int", ox, "Int", oy, "Int", sw, "Int", sh
+, "Ptr", hdc1, "Int", 0, "Int", 0, "Int", w, "Int", h, "UInt", 0x00CC0020))
+                            blitErr := "OcrRect: screen capture failed - StretchBlt (red filter) " _OcrHex(A_LastError)
                     }
-                    DllCall("PatBlt", "Ptr", hdcMem, "Int", 0, "Int", 0, "Int", bw, "Int", bh, "UInt", 0x00FF0062)   ; WHITENESS
-                    DllCall("SetStretchBltMode", "Ptr", hdcMem, "Int", 4)                    ; HALFTONE
-                    DllCall("SetBrushOrgEx", "Ptr", hdcMem, "Int", 0, "Int", 0, "Ptr", 0)
-                    DllCall("StretchBlt", "Ptr", hdcMem, "Int", ox, "Int", oy, "Int", sw, "Int", sh
-, "Ptr", hdc1, "Int", 0, "Int", 0, "Int", w, "Int", h, "UInt", 0x00CC0020)
                     DllCall("SelectObject", "Ptr", hdc1, "Ptr", obm1, "Ptr")
                 }
                 if (hbm1)
@@ -189,7 +209,12 @@ OcrRect(x, y, w, h, lang := "en", scale := 1, &lineRects := "", redOnly := 0)
                     DllCall("DeleteDC", "Ptr", hdc1)
                 if (!obm1)
                 {
-                    err := "OcrRect: GDI capture setup failed (red filter)"
+                    err := "OcrRect: screen capture failed - GDI setup (red filter)"
+                    break
+                }
+                if (blitErr != "")
+                {
+                    err := blitErr
                     break
                 }
             }
@@ -198,15 +223,21 @@ OcrRect(x, y, w, h, lang := "en", scale := 1, &lineRects := "", redOnly := 0)
                 ; margin: stretch the rectangle's top-left pixel over the whole bitmap (background-coloured border)
                 DllCall("StretchBlt", "Ptr", hdcMem, "Int", 0, "Int", 0, "Int", bw, "Int", bh
 , "Ptr", hdcScreen, "Int", x, "Int", y, "Int", 1, "Int", 1, "UInt", 0x00CC0020)   ; SRCCOPY
+                ; the rectangle itself: a copy that returned 0 copied nothing - a failed capture, not "no words"
                 if (sw = w && sh = h)
-                    DllCall("BitBlt", "Ptr", hdcMem, "Int", ox, "Int", oy, "Int", w, "Int", h
+                    blitOk := DllCall("BitBlt", "Ptr", hdcMem, "Int", ox, "Int", oy, "Int", w, "Int", h
 , "Ptr", hdcScreen, "Int", x, "Int", y, "UInt", 0x00CC0020)
                 else
                 {
                     DllCall("SetStretchBltMode", "Ptr", hdcMem, "Int", 4)                    ; HALFTONE
                     DllCall("SetBrushOrgEx", "Ptr", hdcMem, "Int", 0, "Int", 0, "Ptr", 0)   ; required after HALFTONE
-                    DllCall("StretchBlt", "Ptr", hdcMem, "Int", ox, "Int", oy, "Int", sw, "Int", sh
+                    blitOk := DllCall("StretchBlt", "Ptr", hdcMem, "Int", ox, "Int", oy, "Int", sw, "Int", sh
 , "Ptr", hdcScreen, "Int", x, "Int", y, "Int", w, "Int", h, "UInt", 0x00CC0020)
+                }
+                if (!blitOk)
+                {
+                    err := "OcrRect: screen capture failed - " (sw = w && sh = h ? "BitBlt " : "StretchBlt ") _OcrHex(A_LastError)
+                    break
                 }
             }
             DllCall("GdiFlush")                                   ; finish GDI work before reading pBits

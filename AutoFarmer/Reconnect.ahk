@@ -9,10 +9,14 @@
 ; What it does:
 ;  1. A disconnect box is up: finds RECONNECT on screen (OCR, word by word, so never QUIT) and clicks
 ;     it. The game logs back in with the launcher's session - no password - and puts you back where
-;     you were in about 5 s. It first clicks without bringing the game to the front; if the game
-;     ignores that, it brings the game up for a moment, clicks, and gives focus back.
+;     you were in about 5 s. With the game behind another window it brings the game up for a moment
+;     (once you've left the keyboard and mouse alone 3 s), clicks, and gives focus back.
 ;  2. Still on the character select screen 6 s after logging back in: brings the game to the front
-;     and clicks Play (that screen ignores background clicks), then gives focus back.
+;     and clicks Play, then gives focus back.
+;  Every click is the real mouse's, on the game in front - never one posted to its window in the background (TODO.md:
+;  declined 2026-11-05). The game can't be brought to the front (the PC's screen locked, its Remote Desktop session
+;  disconnected, Windows not handing the focus over): nothing clicked - said once a minute, tried again later
+;  (RcFrontGame). Only the login's letters go to the game's window as characters (RcChars), with it in front.
 ;  3. The game closed (a crash, or Quit): asks for 60 s whether to start it again (yes if nobody
 ;     answers), then starts it and logs in with the login saved with "Set Wizard101 login..." in the
 ;     tray menu. That's kept in Windows Credential Manager (encrypted, as "Wizard101Bot"), never in a
@@ -49,7 +53,7 @@
 ; Locals must not share a name with any super-global of the including script (AHK names are case-insensitive).
 
 global RcOn, RcLog, RcPos, RcPid, RcExe, RcState, RcStateAt, RcMsg, RcTries, RcNext, RcLookAt
-global RcCheckAt, RcProcAt, RcClickBg, RcLastBg, RcClickAt, RcCharAt, RcPlayTries, RcNoRelaunch
+global RcCheckAt, RcProcAt, RcClickAt, RcCharAt, RcPlayTries, RcNoRelaunch
 global RcLoginBad, RcNote, RcScanning, RcTyped, RcCredTarget, RcHead, RcPeekAt, RcPeeks, RcFrontOk, RcFindInfo
 ;A zone change under way by the game's log (when it began, 0 none), when the log last wrote anything but its memory
 ;notes, and a restart of a hung game (RcHungCheck) already asked about - RcGone doesn't ask again
@@ -71,7 +75,8 @@ global RcLoggedIn, RcPidAt, RcBoxLookAt, RcBoxSaid
 ;(zq7) not read back, the message box's button clicked, and 1 when the login box was found up rather than opened by the
 ;bot's own restart (RcAtLoginBox, RcLoginBoxCheck - you may be at it: left to you if you're using the game)
 global RcBoxUpAt, RcLoginTests, RcBoxClicks, RcBoxFound
-;(and 1 once a test failed with the game behind another window while you were at the PC: waited for you to leave it 30 s)
+;(and 1 once the game was behind another window while you were at the PC when the login box wanted a click: waited for you
+;to leave it alone 30 s to bring the game to the front for it - every click the real mouse's, on the game in front)
 global RcBgWait
 ;(the "box" state: when the login box's PASSWORD label was last looked for on screen - the game's memory unreadable)
 global RcPwLookAt
@@ -88,7 +93,7 @@ global RcOffRead, RcOffAt
 ;Call once at start. Picks up a disconnect box that's already showing
 ReconnectInit()
 	{
-	global RcCredTarget, RcOn, RcState, RcStateAt, RcTries, RcNext, RcLookAt, RcCheckAt, RcProcAt, RcClickBg, RcLastBg ; (v1 globals it sets)
+	global RcCredTarget, RcOn, RcState, RcStateAt, RcTries, RcNext, RcLookAt, RcCheckAt, RcProcAt ; (v1 globals it sets)
 	global RcClickAt, RcCharAt, RcPlayTries, RcNoRelaunch, RcLoginBad, RcNote, RcTyped, RcMsg, RcHead, RcPeekAt, RcPeeks ; (v1 globals it sets)
 	global RcLoadAt, RcLastLineAt, RcHungAsked, RcHungCount, RcHungFirstAt, ErrorLevel, RcPid, RcPos, RcScanning ; (v1 globals it sets)
 	global RcBackAt, RcCharSelAt, RcMaintAt, RcMaintAsked, RcLoggedIn, RcPidAt, RcBoxLookAt, RcBoxSaid ; (v2-only: the port tools don't know them)
@@ -96,7 +101,7 @@ ReconnectInit()
 	global RcLoginSentAt, RcOkClicks, RcOkAt, RcCutTyped, RcOffRead, RcOffAt ; (v2-only: the port tools don't know them)
 	RcCredTarget := "Wizard101Bot"
 	RcOn := 1, RcState := "", RcStateAt := A_TickCount, RcTries := 0, RcNext := 0, RcLookAt := 0
-	RcCheckAt := 0, RcProcAt := 0, RcClickBg := -1, RcLastBg := 0, RcClickAt := 0, RcCharAt := 0
+	RcCheckAt := 0, RcProcAt := 0, RcClickAt := 0, RcCharAt := 0
 	RcPlayTries := 0, RcNoRelaunch := 0, RcLoginBad := 0, RcNote := 0, RcTyped := 0, RcMsg := ""
 	RcHead := "", RcPeekAt := 0, RcPeeks := 0, RcLoadAt := 0, RcLastLineAt := A_TickCount, RcHungAsked := 0
 	RcHungCount := 0, RcHungFirstAt := 0, RcBackAt := 0, RcCharSelAt := 0, RcMaintAt := 0, RcMaintAsked := 0
@@ -241,7 +246,7 @@ ReconnectOff()
 ;One step of getting back online, by state. True while it's busy
 RcStep()
 	{
-	global RcLookAt, RcTries, RcPlayTries, RcPeekAt, RcNote, RcLastBg, RcClickBg ; (v1 globals it sets)
+	global RcLookAt, RcTries, RcPlayTries, RcPeekAt, RcNote, RcStateAt ; (v1 globals it sets)
 	global RcPwLookAt ; (v2-only: the port tools don't know it)
 	nowMs := A_TickCount
 	if (RcState = "box")
@@ -280,21 +285,18 @@ RcStep()
 			}
 		if (IsObject(rcBoxField) || rcBySight || IsObject(rcBoxBtn))
 			return RcAtLoginBox("the game is at its login box, not a disconnect box" (rcBySight ? " (its PASSWORD label on screen)" : ""))
-		;The game in view but not in front: click it in the background (unless it has ignored that
-		;before). Otherwise bring it to the front to look and click: when it can't be seen (another
-		;window over it), every 20 s in the first minute, after that every 2 minutes and only once
-		;you've left the computer alone for a minute - and not while the PC's screen isn't there to be brought up on (locked, or
-		;its Remote Desktop session disconnected - RcDeskOk)
+		;Clicked with the real mouse, the game brought to the front for it (RcFrontClick) - never a click posted to it in the
+		;background (TODO.md: declined 2026-11-05). RECONNECT seen with the game behind another window: brought up once you've
+		;left the keyboard and mouse alone 3 s (what you type would go into the game), looked at again in a moment meanwhile.
+		;Not seen: brought to the front to look and click, every 20 s in the first minute (once you've left the keyboard and
+		;mouse alone 3 s, as for one seen - 2026-11-28 review), after that every 2 minutes and only once you've left the
+		;computer alone for a minute - and not while the PC's screen isn't there to be brought up on (locked, or its Remote
+		;Desktop session disconnected - RcDeskOk; RcFrontGame waits for it too)
 		inFront := RcGameActive()
 		btn := RcFindWord("i)^reconn?ect$", "box", "RECONNECT")
-		if (IsObject(btn) && !inFront && RcClickBg != 0)
-			{
-			RcClick(btn.x, btn.y, "RECONNECT")
-			RcTries += 1, RcPlayTries := 0
-			RcSet("wait", "try " RcTries ": clicked RECONNECT - waiting to log back in")
+		if (IsObject(btn) && !inFront && UserIdle() < 3000)
 			return true
-			}
-		if (IsObject(btn) || inFront || ((early ? nowMs - RcPeekAt > 20000 : nowMs - RcPeekAt > 120000 && UserIdle() > 60000) && RcDeskOk()))
+		if (IsObject(btn) || inFront || ((early ? nowMs - RcPeekAt > 20000 && UserIdle() >= 3000 : nowMs - RcPeekAt > 120000 && UserIdle() > 60000) && RcDeskOk()))
 			{
 			RcPeekAt := nowMs
 			if (RcFrontClick("i)^reconn?ect$", "box", "RECONNECT", "RECONNECT"))
@@ -315,18 +317,6 @@ RcStep()
 		}
 	if (RcState = "wait")
 		{
-		;Nothing a while after a background click and RECONNECT still showing: the game ignores
-		;those, so bring it to the front and click (and from now on always that way)
-		if (RcLastBg && nowMs - RcClickAt > 6000)
-			{
-			RcLastBg := 0
-			if (IsObject(RcFindWord("i)^reconn?ect$", "box", "RECONNECT")))
-				{
-				RcClickBg := 0
-				RcLogMsg("the game ignored the background click - bringing it to the front to click")
-				RcFrontClick("i)^reconn?ect$", "box", "RECONNECT", "RECONNECT")
-				}
-			}
 		if (nowMs - RcStateAt > 60000)
 			RcFail("no login a minute after clicking RECONNECT")
 		return true
@@ -334,12 +324,25 @@ RcStep()
 	if (RcState = "select")
 		{
 		;Character select: if the game doesn't carry on by itself after a RECONNECT, click Play - with
-		;the game in front (that screen ignores background clicks, even though the RECONNECT box
-		;takes them; seen 2026-10-16)
+		;the game in front, as every click (RcFrontClick). Only once you've left the keyboard and mouse alone 3 s - the game
+		;brought to the front would take what you type next, and with it in front you may be picking a character yourself
+		;(2026-11-28 review): waited for meanwhile, no try counted, said once, and the 90 s below held to 30 s after it
 		if (RcCharAt && nowMs - RcCharAt > 6000 && nowMs - RcClickAt > 8000 && RcPlayTries < 3)
 			{
-			RcPlayTries += 1
-			RcFrontClick("i)^play!?$", "low", "Play on the character select screen", "PLAY")
+			if (UserIdle() < 3000)
+				{
+				RcStateAt := Max(RcStateAt, nowMs - 60000)
+				if (!RcNote)
+					RcNote := 1, RcLogMsg("still on the character select screen - waiting till you've left the keyboard and mouse alone 3 s to click its Play")
+				}
+			else
+				{
+				;(a try counted only once Play's clicked: refused - the game not brought up, gone from the front or a
+				;window over the word - none, as RECONNECT's. RcFrontClick sets RcClickAt either way: still 8 s apart, and
+				;the 90 s below ends it)
+				if (RcFrontClick("i)^play!?$", "low", "Play on the character select screen", "PLAY"))
+					RcPlayTries += 1
+				}
 			}
 		if (nowMs - RcStateAt > 90000)
 			RcFail("still not in the game 90 s after logging in")
@@ -410,7 +413,7 @@ RcReadLog()
 ;What one line of the game's log means for getting back online
 RcLogLine(logLine)
 	{
-	global RcLastLineAt, RcLoadAt, RcMsg, RcLoginBad, RcTries, RcNext, RcClickBg, RcCharAt, RcTyped ; (v1 globals it sets)
+	global RcLastLineAt, RcLoadAt, RcMsg, RcLoginBad, RcTries, RcNext, RcCharAt, RcTyped ; (v1 globals it sets)
 	global RcBackAt, RcCharSelAt, RcMaintAt, RcMaintAsked, RcLoggedIn, RcLoginSentAt, RcCutTyped ; (v2-only: the port tools don't know them)
 	;(a zone change under way, and the log's last sign of life - RcHungCheck. Its memory notes come every 5 minutes
 	;whatever the game's doing: they don't count)
@@ -580,8 +583,6 @@ RcLogLine(logLine)
 				RcSet("", "you logged in yourself at the login box - the character select left to you")
 				return
 				}
-			if (RcLastBg && RcState = "wait")
-				RcClickBg := 1
 			;(RcLoginBad - the saved login turned down - left as it is: a RECONNECT logs in with the launcher's session, not the
 			;saved login, and the saved one is only typed with the mark clear; only saving the login again clears it)
 			RcCharAt := 0
@@ -876,15 +877,17 @@ RcLaunchClient()
 ;Waiting for the game's login box (Account / Password), then types the saved login into it
 RcStartStep()
 	{
-	global RcNext, RcTries, RcLookAt, RcTyped, RcNote, RcStateAt ; (v1 globals it sets)
+	global RcNext, RcTries, RcLookAt, RcTyped, RcNote, RcStateAt, RcClickAt ; (v1 globals it sets)
 	global RcBoxUpAt, RcLoginTests, RcBoxClicks, RcBgWait ; (v2-only: the port tools don't know them)
 	nowMs := A_TickCount
 	;No login box 3 minutes after starting (15 once it's been up - typing waits for you to leave it alone): closed and
 	;started again. Not while you're using the game - perhaps logging in yourself - or the bot is waiting for you to leave
-	;the PC alone (RcBgWait): a login box found up is left to you then, else another minute
+	;the PC alone (RcBgWait): a login box found up is left to you then, else another minute. Nor while its login box is up
+	;with the game behind and the PC's screen not there to bring it up on (locked, or its Remote Desktop session disconnected -
+	;RcDeskOk): nothing's clicked in the background, so a fresh start couldn't log in either - waited for the screen
 	if (nowMs - RcStateAt > (RcBoxUpAt ? 900000 : 180000))
 		{
-		if (UserIdle() < 30000 && (RcGameActive() || RcBgWait))
+		if ((UserIdle() < 30000 && (RcGameActive() || RcBgWait)) || (RcBoxUpAt && !RcGameActive() && !RcDeskOk()))
 			{
 			if (RcBoxFound && RcGameActive())
 				{
@@ -915,11 +918,37 @@ RcStartStep()
 		{
 		;(a message box over it saying a login was turned down - "Invalid username or password" after a RECONNECT the game
 		;turned down: its one button (OK) clicked so the login box can be got at - 3 times at most, 4 s apart; then the
-		;3-minute wait closes the game and starts it afresh)
+		;3-minute wait closes the game and starts it afresh). Clicked as the login box is, below: with the real mouse on the
+		;game in front - never a click posted to it in the background (TODO.md: declined 2026-11-05). Not while you're using
+		;the game (a login box the bot found up: left to you then). The game behind another window: brought to the front for
+		;it once you've left the PC alone 30 s (RcBgWait: waited for meanwhile) and the PC's screen is there to bring it up on
+		;(RcFrontGame: said once a minute, tried again later), and clicked at the next look - its place read with it in front
 		if (IsObject(rcBoxBtn) && RcBoxClicks < 3 && nowMs - RcClickAt > 4000)
 			{
-			RcBoxClicks += 1
-			RcClick(rcBoxBtn.x, rcBoxBtn.y, "the message box's " rcBoxBtn.label " over the login box (`"" rcBoxBtn.text "`")")
+			rcBoxWhat := "the message box's " rcBoxBtn.label " over the login box (`"" rcBoxBtn.text "`")"
+			if (RcGameActive() && UserIdle() < (RcBoxFound ? 30000 : 3000))
+				{
+				if (RcBoxFound)
+					{
+					RcSet("", "you're using the game - its login box left to you")
+					return false
+					}
+				return true
+				}
+			if (!RcGameActive())
+				{
+				if (UserIdle() <= 30000)
+					{
+					RcBgWait := 1
+					if (RcNote != 3)
+						RcNote := 3, RcLogMsg(rcBoxWhat " wants clicking, and the game is behind another window - waiting till you've left the PC alone 30 s to bring it to the front for it")
+					return true
+					}
+				RcFrontGame(gameWin, rcBoxWhat)
+				return true
+				}
+			RcClickAt := nowMs, RcBoxClicks += 1
+			RcRealClick(rcBoxBtn.x, rcBoxBtn.y, gameWin, rcBoxWhat)
 			return true
 			}
 		if (rcMemSeen)
@@ -952,12 +981,34 @@ RcStartStep()
 			}
 		return true
 		}
+	;(the game behind another window: brought to the front for the login - every click into the login box is the real
+	;mouse's, on the game in front, never one posted to it in the background (TODO.md: declined 2026-11-05), and the
+	;read-backs only see the game where nothing covers it. Only once you've left the PC alone 30 s, else what you type next
+	;would go into the login box (RcBgWait: waited for meanwhile), and while the PC's screen is there to bring it up on
+	;(RcFrontGame: said once a minute, tried again at a later look). Typed in from the next look on - the login box's
+	;place read again with the game in front)
+	if (!RcGameActive())
+		{
+		if (UserIdle() <= 30000)
+			{
+			RcBgWait := 1
+			if (RcNote != 2)
+				RcNote := 2, RcLogMsg("the game's login box is behind another window - waiting till you've left the PC alone 30 s to bring the game to the front to log in")
+			return true
+			}
+		RcFrontGame(gameWin, "into the login box")
+		return true
+		}
+	;(the game in front, but another window over its login box where it's clicked - the party window, a note of the bot's,
+	;a toast: nothing loaded or typed, looked at again 10 s on, 3 times in all, then left to you naming it - RcLoginCut,
+	;RcFocusWhy. 2026-11-28 review: the login loaded, the username's check read and the click refused at every look)
+	rcCover := RcFocusWhy(rcField)
+	if (rcCover = "" && IsObject(V1At(rcField, "pw")))
+		rcCover := RcFocusWhy(V1At(rcField, "pw"), "Password")
+	if (rcCover != "")
+		return RcLoginCut(rcCover, false)
 	;(from now on you touching the keyboard or mouse with the game in front stops it - RcLoginHalt, below)
 	rcGoAt := A_TickCount, rcFront := RcGameActive()
-	;(a test failed with the game behind another window while you were at the PC - its read-back only sees the game where
-	;nothing covers it: waited for you to leave the PC alone 30 s, when the game's brought to the front for the test)
-	if (RcBgWait && !RcGameActive() && UserIdle() <= 30000)
-		return true
 	if (!RcCredLoad(&loginUser, &loginPass))
 		{
 		RcSet("stopped", "the saved login is gone - save it again (tray menu: Set Wizard101 login...)")
@@ -979,44 +1030,18 @@ RcStartStep()
 	;after F6, and what you typed meanwhile could go into the masked Password box with it - the login marked bad)
 	;Typed straight to the game window as characters, checking each step. 0. Into the Account field: a click there, and a
 	;test (zq7) typed and read back before anything of the login is - nothing of the login typed where it can't be seen
-	rcDist := RcLoginTest(rcField, gameWin, &rcBg, rcGoAt, rcFront, &rcHalt, &rcRead)
+	rcDist := RcLoginTest(rcField, gameWin, rcGoAt, rcFront, &rcHalt, &rcRead, &rcTestSent)
 	if (rcHalt != "")
 		{
 		loginUser := "", loginPass := ""
-		return RcLoginCut(rcHalt)
-		}
-	;(clicked with the game in the background and it didn't take: the game brought to the front and the field clicked for
-	;real - only once you've left the PC alone 30 s, else what you type next would go into the login box)
-	if (rcDist > 1 && rcBg && UserIdle() > 30000)
-		{
-		try WinActivate("ahk_id " gameWin)
-		if (WinWaitActive("ahk_id " gameWin, , 2))
-			{
-			Sleep(500)
-			RcLogMsg("the test wasn't read back after a click in the background - brought the game to the front to click the Account field")
-			rcGoAt := A_TickCount, rcFront := 1
-			rcDist := RcLoginTest(rcField, gameWin, &rcBg, rcGoAt, rcFront, &rcHalt, &rcRead)
-			if (rcHalt != "")
-				{
-				loginUser := "", loginPass := ""
-				return RcLoginCut(rcHalt)
-				}
-			}
+		return RcLoginCut(rcHalt, rcTestSent)
 		}
 	if (rcDist > 1)
 		{
 		loginUser := "", loginPass := ""
-		;(clicked with the game behind another window and you at the PC: not counted - waited for you to leave it 30 s)
-		if (rcBg && UserIdle() <= 30000)
-			{
-			RcBgWait := 1
-			if (RcNote != 2)
-				RcNote := 2, RcLogMsg("a test (zq7) typed into the login box wasn't read back with the game behind another window - waiting till you've left the PC alone 30 s to bring the game to the front for it")
-			return true
-			}
 		RcLoginTests += 1
 		;(what was read there: how much, never what - rcRead, RcLineDist; and why not from the game's memory when it isn't)
-		rcTestWhy := "a test (zq7) typed into the login box's Account field wasn't read back there (" (rcDist = 99 ? "nothing like it read" : rcDist " letters off") " - " rcRead ", the field at " rcField.x - GameLeft "," rcField.y - GameTop " " rcField.w "x" rcField.h " - " (rcField.mem ? "from the game's memory" : "worked out from its PASSWORD label" (rcMemWhy != "" ? " (the game's memory: " rcMemWhy ")" : "")) (rcBg ? ", clicked with the game in the background" : "") ")"
+		rcTestWhy := "a test (zq7) typed into the login box's Account field wasn't read back there (" (rcDist = 99 ? "nothing like it read" : rcDist " letters off") " - " rcRead ", the field at " rcField.x - GameLeft "," rcField.y - GameTop " " rcField.w "x" rcField.h " - " (rcField.mem ? "from the game's memory" : "worked out from its PASSWORD label" (rcMemWhy != "" ? " (the game's memory: " rcMemWhy ")" : "")) ")"
 		;(tried again at the next look - the box may not have been ready - 3 times in all)
 		if (RcLoginTests < 3)
 			{
@@ -1046,9 +1071,15 @@ RcStartStep()
 	;box) - Tab only when its place isn't known. Test letters (xqz) typed now mustn't show up in the Account box - the line
 	;read is nearer the username than the username with them after it, by 2 letters or more (an OCR slip can't make up for 3)
 	rcPwAt := V1At(rcField, "pw")
+	;(the click not made - the game gone from the front meanwhile, or a window over it there: RcLoginFocus - stopped, as a
+	;halt: nothing more typed, Enter never)
 	if (IsObject(rcPwAt))
 		{
-		RcLoginFocus(rcPwAt, "Password")
+		if (!RcLoginFocus(rcPwAt, "Password", &rcPwWhy))
+			{
+			loginUser := "", loginPass := ""
+			return RcLoginCut(rcPwWhy)
+			}
 		Sleep(300)
 		rcOk := true
 		}
@@ -1113,23 +1144,27 @@ RcStartStep()
 	}
 
 ;Step 0 of typing the login in: a click into the Account field (field), then a test (zq7) typed - the box cleared first -
-;read back from the field alone, and cleared again. How many letters off it read (99 nothing like it). bg: 1 the click went
-;to the game in the background (RcLoginFocus). goAt, front: when typing the login in began and the game in front then - halt:
-;why it stopped half way (RcLoginHalt - nothing more typed then, 99), else ""; readInfo: how much was read there (RcLineDist)
-RcLoginTest(field, gameWin, &bg, goAt := 0, front := 0, &halt := "", &readInfo := "")
+;read back from the field alone, and cleared again. How many letters off it read (99 nothing like it). goAt, front: when
+;typing the login in began and the game in front then - halt: why it stopped half way (RcLoginHalt; or the click not made -
+;the game not in front there, or a window over it - RcLoginFocus - nothing more typed then, 99), else ""; readInfo: how much
+;was read there (RcLineDist); typedAny: 1 once anything's been typed into the box (a halt before it leaves nothing of the
+;bot's there - RcLoginCut: the username-already-there check kept for the next try. 2026-11-28 review)
+RcLoginTest(field, gameWin, goAt := 0, front := 0, &halt := "", &readInfo := "", &typedAny := 0)
 	{
-	bg := !RcGameActive(), halt := "", readInfo := ""
+	halt := "", readInfo := "", typedAny := 0
 	goAt := goAt ? goAt : A_TickCount
 	;(looked at before the click too - the guard's reads of the box before it, RcLineDist, take a while: you back at the
 	;mouse meanwhile, it isn't taken for the click. 2026-11-27 review)
 	halt := RcLoginHalt(goAt, front)
 	if (halt != "")
 		return 99
-	RcLoginFocus(field)
+	if (!RcLoginFocus(field, "Account", &halt))
+		return 99
 	Sleep(300)
 	halt := RcLoginHalt(goAt, front)
 	if (halt != "")
 		return 99
+	typedAny := 1
 	rcSent := RcChars(gameWin, "", 40) && RcChars(gameWin, "zq7")
 	Sleep(400)
 	rcTestD := RcLineDist("zq7", gameWin, &rcTestX, field, &readInfo)
@@ -1161,18 +1196,23 @@ RcLoginHalt(goAt, front, typed := true)
 ;counted, nothing marked. The bot's own letters may be left in the login box (RcCutTyped: the next try clears them rather
 ;than taking them for a username already there). You at the game - perhaps logging in yourself: its login box is yours, as
 ;one the bot found up (RcBoxFound), the saved login typed only once you've left the PC alone a minute (RcLoginBoxCheck). The
-;game not taking the keys: counted with the tests, 3 in all, then left to you (RcLoginHelp). Else started again from the top
-;at a later look (the bot on again)
-RcLoginCut(why)
+;game not taking the keys, or a window over its login box: counted with the tests, 3 in all, then left to you
+;(RcLoginHelp). Else started again from the top at a later look (the bot on again). typed: false when nothing had been typed
+;yet (RcLoginTest's typedAny, RcStartStep's look before it) - RcCutTyped left as it was, so a username in the box that isn't
+;the bot's still stops it (2026-11-28 review: a click refused before anything was typed had it cleared at the next try)
+RcLoginCut(why, typed := true)
 	{
+	static cutSaidAt := 0
 	global RcLookAt ; (v1 globals it sets)
 	global RcCutTyped, RcLoginTests ; (v2-only: the port tools don't know them)
-	RcCutTyped := 1
+	if (typed)
+		RcCutTyped := 1
 	;(2026-11-27 review: a game the bot started itself typed in again after 3 s left alone - your own username cleared, a
 	;test (zq7) typed over it, at every pause)
 	;Only with you at the game - Wizard101 in front now, or its login box found up (RcBoxFound): RcLoginHalt's "you touched"
 	;is any key or mouse on the PC, and handed over there was no 3/15-minute close, no tip and no alert after it - a login
-	;never typed. Elsewhere: still the bot's, tried again 30 s on (typed in the background, or once you've left it alone)
+	;never typed. Elsewhere: still the bot's, tried again 30 s on (the game brought to the front again once you've left the
+	;PC alone 30 s - RcStartStep)
 	if (InStr(why, "you touched") && (RcGameActive() || RcBoxFound))
 		{
 		RcSet("", "typing the saved login in stopped (" why ") - its login box left to you")
@@ -1192,6 +1232,26 @@ RcLoginCut(why)
 		if (RcLoginTests >= 3)
 			return RcLoginHelp("typing the saved login in stopped 3 times (" why ")")
 		RcLogMsg("typing the saved login in stopped (" why ") - nothing more typed, Enter not pressed; trying again in 10 s (" RcLoginTests " of 3)")
+		return true
+		}
+	;(the click into the login box not made - RcFocusWhy: looked at again 10 s on, not at every look - 2026-11-28 review:
+	;the login loaded and this said twice every 1.5 s till the 15-minute close. A window over the game there with the game
+	;in front - the party window, a note of the bot's, a toast: counted with the tests, 3 in all, then left to you naming it.
+	;The game gone from the front: not counted - brought up again once you've left the PC alone (RcStartStep) - said at most
+	;once a minute)
+	if (InStr(why, "for the click into"))
+		{
+		RcLookAt := A_TickCount + 8500
+		if (InStr(why, "a window") = 1)
+			{
+			RcLoginTests += 1
+			if (RcLoginTests >= 3)
+				return RcLoginHelp("the login box couldn't be clicked 3 times (" why ")")
+			RcLogMsg("the saved login not typed in (" why ") - nothing " (typed ? "more " : "") "typed, Enter not pressed; trying again in 10 s (" RcLoginTests " of 3)")
+			return true
+			}
+		if (!cutSaidAt || A_TickCount - cutSaidAt >= 60000)
+			cutSaidAt := A_TickCount, RcLogMsg("the saved login not typed in (" why ") - nothing " (typed ? "more " : "") "typed, Enter not pressed; trying again in 10 s")
 		return true
 		}
 	RcLogMsg("typing the saved login in stopped (" why ") - nothing more typed, Enter not pressed; it starts again from the top later")
@@ -1431,29 +1491,87 @@ RcAccountField(word)
 	}
 
 ;A click into one of the login box's fields (field: RcAccountField's, or its pw; what: "Account" or "Password"), so what's
-;typed goes there - or on its OK button (field: RcLoginMem's ok, what "OK"): with the real mouse when the game's in front
-;(your mouse held off meanwhile, put back after), else in the background (RcClick). A field's near its right end, not its
-;middle: the text cursor then goes after anything in it, and the backspaces typed next clear all of it (letters left by a
-;try stopped half way - RcLoginCut - or there before: a click in the middle of them left some, and the test never read back)
-RcLoginFocus(field, what := "Account")
+;typed goes there - or on its OK button (field: RcLoginMem's ok, what "OK"): with the real mouse on the game in front (your
+;mouse held off meanwhile, put back after - RcRealClick), never a click posted to it in the background (TODO.md: declined
+;2026-11-05). The game not in front (the callers bring it up first - once you've left the PC alone), or another window over
+;it there: not clicked, false. A field's near its right end, not its middle: the text cursor then goes after anything in it,
+;and the backspaces typed next clear all of it (letters left by a try stopped half way - RcLoginCut - or there before: a
+;click in the middle of them left some, and the test never read back). why: when it's not clicked, why not (RcFocusWhy -
+;"... for the click into ...", RcLoginCut's)
+RcLoginFocus(field, what := "Account", &why := "")
 	{
-	rcWhat := (what = "OK") ? "OK button" : what " field"
-	rcPx := (what = "OK") ? field.cx : Max(field.cx, field.x + field.w - Max(4, field.h // 2)), rcPy := field.cy
-	if (!RcGameActive())
-		return RcClick(rcPx, rcPy, "the login box's " rcWhat)
+	why := ""
+	rcDesc := RcFocusAt(field, what, &rcPx, &rcPy)
+	;(v1: no game window - blank)
+	gameWin := V1Try(WinGetID, GameWT())
+	if (RcRealClick(rcPx, rcPy, gameWin, rcDesc))
+		return true
+	why := RcFocusWhy(field, what)
+	if (why = "")
+		why := "the game went from the front for the click " rcDesc
+	return false
+	}
+
+;Where RcLoginFocus clicks a field (or the OK button - what "OK") on the screen (px, py), and the click's words for the log:
+;"into the login box's Account field", "the login box's OK button"
+RcFocusAt(field, what, &px, &py)
+	{
+	px := (what = "OK") ? field.cx : Max(field.cx, field.x + field.w - Max(4, field.h // 2)), py := field.cy
+	return (what = "OK") ? "the login box's OK button" : "into the login box's " what " field"
+	}
+
+;Why the login box can't be clicked at a field (RcLoginFocus's place - what: "Account" or "Password") now, "" when it can:
+;the game not in front ("the game wasn't in front for the click into ..."), or another window over it there - the party
+;window, a note of the bot's, a toast: "a window of <its program> was over the game for the click into ..." (RcOnGame's
+;look; its program as AutoFarmer's GameUnderMouse names it)
+RcFocusWhy(field, what := "Account")
+	{
+	rcDesc := RcFocusAt(field, what, &rcPx, &rcPy)
+	;(v1: no game window - blank)
+	gameWin := V1Try(WinGetID, GameWT())
+	if (!gameWin || GameInTray || !WinActive("ahk_id " gameWin))
+		return "the game wasn't in front for the click " rcDesc
+	if (RcOnGame(rcPx, rcPy, gameWin))
+		return ""
+	rcCoverWin := 0, rcCoverExe := ""
+	try rcCoverWin := DllCall("GetAncestor", "Ptr", DllCall("WindowFromPoint", "Int64", (rcPy << 32) | (rcPx & 0xFFFFFFFF), "Ptr"), "UInt", 2, "Ptr")
+	if (rcCoverWin)
+		try rcCoverExe := WinGetProcessName("ahk_id " rcCoverWin)
+	return "a window" (rcCoverExe != "" ? " of " rcCoverExe : "") " was over the game for the click " rcDesc
+	}
+
+;A click of the real mouse at a screen point on the game (gameWin) - in front, as a player clicks: your mouse held off
+;meanwhile (Settings.ahk MouseLockOn) and put back after; the game left in front. Not clicked - false, said at most once a
+;minute (2026-11-28 review: twice at every look) - with the game not in front, gone to the tray (AutoFarmer's Settings:
+;traygame - it would land on the window behind), or another window over it at that point (RcOnGame, as AutoFarmer's
+;GameUnderMouse) - looked at again once the pointer's there. what: for the log ("clicked " what)
+RcRealClick(px, py, gameWin, what)
+	{
+	static clickSaidAt := 0
+	if (!gameWin || GameInTray || !WinActive("ahk_id " gameWin) || !RcOnGame(px, py, gameWin))
+		{
+		if (!clickSaidAt || A_TickCount - clickSaidAt >= 60000)
+			clickSaidAt := A_TickCount, RcLogMsg("didn't click " what " - the game isn't in front there")
+		return false
+		}
 	MouseGetPos(&rcMx, &rcMy)
 	;(your mouse locked meanwhile - Settings.ahk MouseLockOn)
 	MouseLockOn("login")
-	MouseMove(rcPx, rcPy, 0)
+	MouseMove(px, py, 0)
 	;(its clicks too, now the pointer's on the game - Settings.ahk MouseLockMoved)
 	MouseLockMoved()
 	Sleep(120)
-	Click()
+	rcClicked := !GameInTray && WinActive("ahk_id " gameWin) && RcOnGame(px, py, gameWin)
+	if (rcClicked)
+		Click()
 	Sleep(120)
 	MouseMove(rcMx, rcMy, 0)
 	MouseLockOff("login")
-	RcLogMsg("clicked " (what = "OK" ? "" : "into ") "the login box's " rcWhat " at " rcPx - GameLeft "," rcPy - GameTop)
-	return true
+	if (rcClicked)
+		RcLogMsg("clicked " what " at " px - GameLeft "," py - GameTop)
+	else if (!clickSaidAt || A_TickCount - clickSaidAt >= 60000)
+		clickSaidAt := A_TickCount, RcLogMsg("didn't click " what " - the game went from the front meanwhile, at " px - GameLeft "," py - GameTop)
+	return rcClicked ? true : false
 	}
 
 ;The OCR slips let through reading the username back: none in a short one, 1 from 6 letters, 2 from 14
@@ -1478,12 +1596,23 @@ RcLoginStep()
 			UpdateGameRect.Call()
 		rcOkField := RcLoginMem(&rcOkWhy, &rcOkSeen)
 		rcOkBtn := IsObject(rcOkField) ? V1At(rcOkField, "ok") : ""
-		;(you using the game meanwhile - perhaps logging in yourself: not clicked)
+		;(you using the game meanwhile - perhaps logging in yourself: not clicked. The real mouse on the game in front - never a
+		;click posted to it in the background: the game gone behind another window since Enter brought to the front for it
+		;only once you've left the PC alone 30 s, as for typing the login in (RcFrontGame - else looked at again 8 s on), and
+		;clicked at that next look - its place read with it in front)
 		if (IsObject(rcOkBtn) && !(RcGameActive() && UserIdle() < 3000))
 			{
-			RcOkClicks += 1
-			RcLogMsg("nothing sent to the login server " Round((nowMs - RcStateAt) / 1000) " s after Enter - clicking the login box's OK (" RcOkClicks " of 2)")
-			RcLoginFocus(rcOkBtn, "OK")
+			if (!RcGameActive())
+				{
+				if (UserIdle() > 30000)
+					RcFrontGame(V1Try(WinGetID, GameWT()), "the login box's OK button")
+				}
+			else
+				{
+				RcOkClicks += 1
+				RcLogMsg("nothing sent to the login server " Round((nowMs - RcStateAt) / 1000) " s after Enter - clicking the login box's OK (" RcOkClicks " of 2)")
+				RcLoginFocus(rcOkBtn, "OK")
+				}
 			}
 		}
 	if (nowMs - RcStateAt > 4000 && nowMs - RcLookAt > 2000)
@@ -1535,6 +1664,7 @@ RcOutdated()
 ;process check notices the new game, and the log takes it from there)
 RcPatchStep()
 	{
+	static rcPlaySaidAt := 0
 	global RcLookAt, RcTyped, RcStateAt ; (v1 globals it sets)
 	nowMs := A_TickCount
 	if (RcTyped)
@@ -1593,6 +1723,28 @@ RcPatchStep()
 			}
 		return true
 		}
+	;(its PLAY! button pressed with the real mouse, the launcher brought to the front for it - never a click posted to a
+	;window in the background (TODO.md: declined 2026-11-05). Only once you've left the PC alone 30 s - the launcher would
+	;take the focus from what you're typing in - and while the PC's screen is there to bring it up on (RcDeskOk): waited
+	;for meanwhile, nothing filled in yet, said once a minute. No PLAY! button found: Enter in its password box - a real
+	;key, the launcher in front, after the same wait - not sent to it in the background (2026-11-28 review))
+	rcPlayWhy := UserIdle() <= 30000 ? "you've used the PC in the last 30 s" : !RcDeskOk() ? "the PC's screen is locked or its remote session disconnected" : ""
+	if (rcPlayWhy = "" && !WinActive("ahk_id " launchWin))
+		{
+		try WinActivate("ahk_id " launchWin)
+		if (!WinWaitActive("ahk_id " launchWin, , 2))
+			rcPlayWhy := "Windows wouldn't bring the launcher to the front"
+		else
+			Sleep(300)
+		}
+	if (rcPlayWhy = "" && playBtn != "" && !RcLauncherBtn(playBtn, launchWin, &rcPlayX, &rcPlayY))
+		rcPlayWhy := "its " playBtn " isn't to be seen on it"
+	if (rcPlayWhy != "")
+		{
+		if (nowMs - rcPlaySaidAt >= 60000)
+			rcPlaySaidAt := nowMs, RcLogMsg("launcher: not pressing its " (playBtn = "" ? "Enter" : "PLAY!") " yet (" rcPlayWhy ") - pressed " (playBtn = "" ? "as a real key" : "with the real mouse") " on the launcher in front, never in the background; trying again in a moment")
+		return true
+		}
 	if (!RcCredLoad(&loginUser, &loginPass))
 		{
 		RcSet("stopped", "the saved login is gone - log in to the launcher yourself")
@@ -1609,12 +1761,65 @@ RcPatchStep()
 	loginUser := "", loginPass := ""
 	Sleep(300)
 	if (playBtn != "")
-		V1Do(ControlClick, playBtn, "ahk_id " launchWin, , , , "NA")
+		{
+		;(looked at again right before the click - still in front, the button still where it was and nothing over it: else
+		;not pressed, tried again at the next look - the login filled in afresh then)
+		if (!WinActive("ahk_id " launchWin) || !RcLauncherBtn(playBtn, launchWin, &rcPlayX, &rcPlayY))
+			{
+			RcLogMsg("launcher: filled in the login, but it went from the front before its " playBtn " was clicked - trying again in a moment")
+			return true
+			}
+		MouseGetPos(&rcMx, &rcMy)
+		MouseMove(rcPlayX, rcPlayY, 0)
+		Sleep(150)
+		;(the pointer there now: still the launcher's button under it - clicked at the button's own point, not wherever the
+		;pointer's been moved to meanwhile: the mouse lock only holds it on the game, not the launcher. 2026-11-28 review)
+		rcPlayOk := WinActive("ahk_id " launchWin) && RcOnGame(rcPlayX, rcPlayY, launchWin)
+		if (rcPlayOk)
+			Click(rcPlayX, rcPlayY)
+		Sleep(150)
+		MouseMove(rcMx, rcMy, 0)
+		if (!rcPlayOk)
+			{
+			RcLogMsg("launcher: filled in the login, but it went from the front before its " playBtn " was clicked - trying again in a moment")
+			return true
+			}
+		}
 	else
-		V1Do(ControlSend, "{Enter}", passBox, "ahk_id " launchWin)
+		{
+		;(the launcher still in front, its password box given the focus, then a real Enter - else not pressed, tried again
+		;at the next look)
+		try ControlFocus(passBox, "ahk_id " launchWin)
+		if (!WinActive("ahk_id " launchWin))
+			{
+			RcLogMsg("launcher: filled in the login, but it went from the front before Enter was pressed - trying again in a moment")
+			return true
+			}
+		Send("{Enter}")
+		}
 	RcTyped := 1, RcStateAt := A_TickCount
 	RcLogMsg("launcher: filled in the login and pressed " (playBtn = "" ? "Enter" : playBtn) " - it patches, then starts the game")
 	return true
+	}
+
+;The launcher's button (btn: its control's name) to be clicked with the real mouse: its middle on the screen (atX, atY) and
+;true when it's to be seen there - the launcher's own window at that point, nothing over it (RcOnGame's look, on the
+;launcher's window). False when it can't be told (the control or the window gone). ControlGetPos: from the launcher's
+;client area (v2)
+RcLauncherBtn(btn, launchWin, &atX, &atY)
+	{
+	atX := "", atY := ""
+	try
+		{
+		ControlGetPos(&rcBx, &rcBy, &rcBw, &rcBh, btn, "ahk_id " launchWin)
+		WinGetClientPos(&rcWx, &rcWy, , , "ahk_id " launchWin)
+		}
+	catch
+		return false
+	if (!V1IsNum(rcBw) || !V1IsNum(rcBh) || rcBw < 4 || rcBh < 4)
+		return false
+	atX := rcWx + rcBx + rcBw // 2, atY := rcWy + rcBy + rcBh // 2
+	return RcOnGame(atX, atY, launchWin) ? true : false
 	}
 
 ;Closes the game (and makes sure it's gone)
@@ -1700,86 +1905,89 @@ RcBoxOnGame(msg)
 	return IsObject(RcFindWord("i)^\W*(" rcPat ")\W*$", "box")) ? 1 : 0
 	}
 
-;Clicks at a screen point in the game, leaving it in the background: mouse messages straight to its
-;window (some games ignore those - then RcFrontClick)
-RcClick(px, py, what)
+;Brings the game (gameWin: its window) to the front for a click of the real mouse on it - as a player would; never a click
+;posted to its window in the background instead (TODO.md: declined 2026-11-05). Windows sometimes won't hand over the focus
+;(e.g. to Windows' own hidden input window): then a real click on the game's title bar, which always brings it up and does
+;nothing in the game. True once the game's in front (waited for a moment to draw, its place read again - UpdateGameRect).
+;False - nothing clicked - when it isn't: the PC's screen not there to bring it up on (locked, or its Remote Desktop session
+;disconnected - RcDeskOk), Wizard101 gone to the tray (AutoFarmer's Settings: traygame), or Windows not bringing it up;
+;said at most once a minute (what: the click it's for, "couldn't bring the game to the front to click " what), and the
+;callers try again at a later look. (2026-11-26: "couldn't bring the game to the front" 8 times in 12 minutes, the same
+;each time)
+RcFrontGame(gameWin, what)
 	{
-	global RcClickAt, RcLastBg ; (v1 globals it sets)
-	;(v1: no game window - blank)
-	gameWin := V1Try(WinGetID, GameWT())
+	static failSaidAt := 0
 	if (!gameWin)
 		return false
-	RcClickAt := A_TickCount
-	cx := px - GameLeft, cy := py - GameTop
-	pos := (cy << 16) | (cx & 0xFFFF)
-	;(v1: ErrorLevel 1 when the window has gone meanwhile - v2 throws)
-	V1Do(PostMessage, 0x200, 0, pos, , "ahk_id " gameWin)
-	Sleep(50)
-	V1Do(PostMessage, 0x201, 1, pos, , "ahk_id " gameWin)
-	Sleep(80)
-	V1Do(PostMessage, 0x202, 0, pos, , "ahk_id " gameWin)
-	RcLastBg := 1
-	RcLogMsg("clicked " what " at " cx "," cy " (game left in the background)")
-	return true
-	}
-
-;Brings the game to the front (if it isn't), finds the word there again and clicks it with the real
-;mouse - your mouse movements held off meanwhile - then gives the focus and the mouse back. False if
-;the game couldn't be brought up or the word isn't there
-RcFrontClick(pattern, area, what, fuzzy := "")
-	{
-	static failSaidAt := ""
-	global RcClickAt, RcLastBg, RcFrontOk, ErrorLevel ; (v1 globals it sets)
-	;(v1: no window - blank; WinActivate of a window that's gone: nothing)
-	gameWin := V1Try(WinGetID, GameWT())
-	if (!gameWin)
-		return false
-	RcClickAt := A_TickCount, RcLastBg := 0, RcFrontOk := 0
-	prevWin := V1Try(WinGetID, "A")
-	MouseGetPos(&mouseX, &mouseY)
-	if (prevWin != gameWin)
+	if (WinActive("ahk_id " gameWin))
+		return true
+	rcWhy := GameInTray ? "Wizard101 is in the tray" : !RcDeskOk() ? "the PC's screen is locked or its remote session disconnected" : ""
+	if (rcWhy = "")
 		{
+		MouseGetPos(&rcMx, &rcMy)
 		try WinActivate("ahk_id " gameWin)
-		ErrorLevel := !WinWaitActive("ahk_id " gameWin, , 2)
-		;Windows sometimes won't hand over the focus (e.g. to Windows' own hidden input window): a
-		;real click on the game's title bar always brings it up, and does nothing in the game
-		if (ErrorLevel)
+		rcUp := WinWaitActive("ahk_id " gameWin, , 2)
+		if (!rcUp)
 			{
-			;(v1: the window gone meanwhile - its place blank, and the sums with it blank: not >= 12; v2's WinGetPos
-			;unsets its output variables before it throws - the blanks are set in the catch)
+			;(v1: the window gone meanwhile - its place blank, and the sums with it blank: not >= 12; v2's WinGetPos unsets its
+			;output variables before it throws - the blanks are set in the catch)
 			try WinGetPos(&winX, &winY, &winW, , "ahk_id " gameWin)
 			catch
 				winX := "", winY := "", winW := ""
 			barX := V1Add(winX, V1FloorDiv(winW, 2)), barY := V1Add(winY, V1FloorDiv(V1Sub(GameTop, winY), 2))
-			;(v1: RcOnGame's DllCalls set ErrorLevel to 0 - once the title bar's point was looked at, covered or not, the
-			;check below let it on; only a click there whose wait failed, or no look at all, stopped it)
-			onBar := false
-			if (V1Ge(V1Sub(GameTop, winY), 12))
-				onBar := RcOnGame(barX, barY, gameWin), ErrorLevel := 0
-			if (onBar)
+			;(only on the game's own title bar, nothing over it there - RcOnGame. Before, a title bar looked at but covered
+			;let the click on as though the game had come up: now it's in front, or nothing's clicked)
+			if (V1Ge(V1Sub(GameTop, winY), 12) && RcOnGame(barX, barY, gameWin))
 				{
 				;(Settings.ahk MouseLockOn - it only locks with the game in front, so not for this click)
 				MouseLockOn("login")
 				MouseMove(barX, barY, 0)
 				Click()
 				MouseLockOff("login")
-				ErrorLevel := !WinWaitActive("ahk_id " gameWin, , 2)
+				rcUp := WinWaitActive("ahk_id " gameWin, , 2)
 				}
+			MouseMove(rcMx, rcMy, 0)
 			}
-		if (ErrorLevel)
-			{
-			MouseMove(mouseX, mouseY, 0)
-			;(said once while the state lasts - 2026-11-26: 8 times in 12 minutes, the same each time)
-			if (failSaidAt != RcStateAt)
-				failSaidAt := RcStateAt, RcLogMsg("couldn't bring the game to the front to click " what)
-			return false
-			}
-		Sleep(700)
-		if (V1IsFunc("UpdateGameRect"))
-			UpdateGameRect.Call()
+		if (!rcUp || !WinActive("ahk_id " gameWin))
+			rcWhy := "Windows wouldn't bring it up"
 		}
+	if (rcWhy != "")
+		{
+		if (!failSaidAt || A_TickCount - failSaidAt >= 60000)
+			failSaidAt := A_TickCount, RcLogMsg("couldn't bring the game to the front to click " what " (" rcWhy ") - nothing clicked in the background; trying again later")
+		return false
+		}
+	Sleep(700)
+	if (V1IsFunc("UpdateGameRect"))
+		UpdateGameRect.Call()
+	return true
+	}
+
+;Brings the game to the front (if it isn't - RcFrontGame), finds the word there again and clicks it with the real
+;mouse - your mouse movements held off meanwhile - then gives the focus and the mouse back. False if
+;the game couldn't be brought up, the word isn't there, or the game wasn't in front with nothing over it there by the click
+RcFrontClick(pattern, area, what, fuzzy := "")
+	{
+	static goneSaidAt := 0
+	global RcClickAt, RcFrontOk ; (v1 globals it sets)
+	;(v1: no window - blank)
+	gameWin := V1Try(WinGetID, GameWT())
+	if (!gameWin)
+		return false
+	RcClickAt := A_TickCount, RcFrontOk := 0
+	prevWin := V1Try(WinGetID, "A")
+	MouseGetPos(&mouseX, &mouseY)
+	if (!RcFrontGame(gameWin, what))
+		return false
 	RcFrontOk := 1
 	btn := RcFindWord(pattern, area, fuzzy)
+	;(the game still in front once the word's been read, and its own window at the word - nothing over it there, as
+	;RcRealClick and AutoFarmer's GameUnderMouse: looked at before the pointer's moved there, and again right before the
+	;click. Else not clicked - not said clicked, no try counted, said why: 2026-11-28 review - you back in your window
+	;meanwhile, Alt+Tab, or a toast over it there, and the click landed there)
+	rcGone := 0
+	if (IsObject(btn) && (GameInTray || !WinActive("ahk_id " gameWin) || !RcOnGame(btn.x, btn.y, gameWin)))
+		btn := "", rcGone := 1
 	if (IsObject(btn))
 		{
 		;(your mouse locked meanwhile - Settings.ahk MouseLockOn)
@@ -1788,15 +1996,17 @@ RcFrontClick(pattern, area, what, fuzzy := "")
 		;(its clicks too, now the pointer's on the game - Settings.ahk MouseLockMoved)
 		MouseLockMoved()
 		Sleep(150)
-		;(Wizard101 gone to the tray meanwhile - AutoFarmer's Settings: traygame: not clicked, it would land on the window
-		;behind - not said clicked, no try counted)
-		if (GameInTray)
-			btn := ""
+		;(Wizard101 gone to the tray meanwhile - AutoFarmer's Settings: traygame - or from the front, or a window over it at
+		;the word: not clicked, it would land on the window behind)
+		if (GameInTray || !WinActive("ahk_id " gameWin) || !RcOnGame(btn.x, btn.y, gameWin))
+			btn := "", rcGone := 1
 		else
 			Click()
 		Sleep(150)
 		MouseLockOff("login")
 		}
+	if (rcGone && (!goneSaidAt || A_TickCount - goneSaidAt >= 60000))
+		goneSaidAt := A_TickCount, RcLogMsg("didn't click " what " - the game went from the front, or a window came over it there, before the click (said at most once a minute)")
 	;(the focus back to your window - not when you've left the PC, nothing touched for 5 minutes: the game stays in front,
 	;else the bot can't walk and the game logs out for inactivity again)
 	if (prevWin && prevWin != gameWin && UserIdle() < 300000)
@@ -2192,7 +2402,7 @@ RcCredLoad(&user, &pass)
 ReconnectBlank()
 	{
 	global RcOn := "", RcLog := "", RcPos := "", RcPid := "", RcExe := "", RcState := "", RcStateAt := "", RcMsg := "", RcTries := "", RcNext := ""
-	global RcLookAt := "", RcCheckAt := "", RcProcAt := "", RcClickBg := "", RcLastBg := "", RcClickAt := "", RcCharAt := "", RcPlayTries := ""
+	global RcLookAt := "", RcCheckAt := "", RcProcAt := "", RcClickAt := "", RcCharAt := "", RcPlayTries := ""
 	global RcNoRelaunch := "", RcLoginBad := "", RcNote := "", RcScanning := "", RcTyped := "", RcCredTarget := "", RcHead := "", RcPeekAt := ""
 	global RcPeeks := "", RcFrontOk := "", RcFindInfo := "", RcLoadAt := "", RcLastLineAt := "", RcHungAsked := "", RcHungCount := ""
 	global RcHungFirstAt := "", RcBackAt := "", RcCharSelAt := "", RcMaintAt := "", RcMaintAsked := ""

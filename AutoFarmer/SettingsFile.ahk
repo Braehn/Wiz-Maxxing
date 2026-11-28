@@ -3,8 +3,9 @@
 ; shows what it would change and sets only the ones you tick. AutoHotkey v2; functions only; #Included by
 ; Autofarmer.ahk. The settings and their checks are Settings.ahk's (CfgList), and so is setting them (CfgApply): this
 ; file reaches those, and every other file's functions, through V1IsFunc. Never in a settings file: your stats, the
-; cards the bot learned, the network PIN (netpin), the Discord webhook and the Wizard101 login (those two aren't in
-; PlayerStats.txt either - Credential Manager has them). debug.log gets a file's name only, never where it is.
+; cards the bot learned, the network PIN (netpin), the party secret (partysecret), the Discord webhook and the
+; Wizard101 login (those two aren't in PlayerStats.txt either - Credential Manager has them). debug.log gets a file's
+; name only, never where it is.
 
 ;File > Save settings as...: a file picked (Documents, today's date in its name - .txt added to a name without one),
 ;every setting of the Settings window written to it in CfgList's order under its headings, as PlayerStats.txt has them
@@ -116,6 +117,9 @@ CfgLoadFrom()
 		{
 		;(the notes say a value it can't take, or the network PIN, isn't loaded: so the box speaks of what it can load)
 		clfWhat := (clfGot.rejected.Count || clfGot.pin) ? "every setting it can load from " : "every setting in "
+		;(...or the party secret)
+		if (clfGot.secret)
+			clfWhat := "every setting it can load from "
 		CfgFileLog("Settings: " clfName " read - nothing it can load would change a setting")
 		MsgBox("Nothing to change: " clfWhat clfName " is as it's set now." (clfNotes = "" ? "" : "`n`n" clfNotes), "Wizard101 bot - load settings", "Iconi")
 		return
@@ -247,7 +251,7 @@ CfgFileCancel(cfxData, cfxWhat, *)
 CfgFileText(&cftCount)
 	{
 	cftOut := "; Wiz-Maxxing settings file 1 - saved by Wizard101 bot " CfgFileVersion() " on " FormatTime(, "yyyy-MM-dd HH:mm") "`r`n"
-		. "; Not in it: your stats, the cards the bot learned, the settings kept only in PlayerStats.txt, the network PIN, the Discord webhook and the login.`r`n"
+		. "; Not in it: your stats, the cards the bot learned, the settings kept only in PlayerStats.txt, the network PIN, the party secret, the Discord webhook and the login.`r`n"
 		. "; The dashboard's File > Load settings from... reads it - only the settings you tick there are set.`r`n"
 	cftCount := 0
 	for each, cftS in CfgList.Call()
@@ -258,6 +262,9 @@ CfgFileText(&cftCount)
 			continue
 			}
 		if (!cftS.Has("def") || cftS.key = "netpin")
+			continue
+		;(nor the party secret - as the network PIN)
+		if (cftS.key = "partysecret")
 			continue
 		cftV := Stats.Has(cftS.key) ? Stats[cftS.key] : cftS.def
 		if ((cftS.key = "mobradius" || cftS.key = "mobbody") && Stats.Has(cftS.key "floor") && V1IsNum(Stats[cftS.key "floor"]))
@@ -306,12 +313,13 @@ CfgFileWrite(path, text)
 ;its own (ParseStat sets Stats): {vals: {key: value} - the settings it can set, checked as the Settings window checks
 ;them, the last line of a key deciding; fixed / rejected: {key: what was wrong}; skipped: keys not in the Settings
 ;window, in the file's order, each once; bad: lines it couldn't read (badLines: the first 2); known: setting lines
-;seen; pin: netpin in it; version: the bot that saved it ("" without Save settings as' first line)}. Never taken:
-;netpin, a CharID, the *floor lines (CfgApply writes them) - but the mobs' reach's floor taken as its value: the reach
-;you set yourself, not the one the bot widened it to (Vision.ahk MobGrow) - a PlayerStats.txt from another PC holds both
+;seen; pin: netpin in it; secret: partysecret in it; version: the bot that saved it ("" without Save settings as'
+;first line)}. Never taken: netpin, partysecret, a CharID, the *floor lines (CfgApply writes them) - but the mobs'
+;reach's floor taken as its value: the reach you set yourself, not the one the bot widened it to (Vision.ahk MobGrow) -
+;a PlayerStats.txt from another PC holds both
 CfgFileParse(text)
 	{
-	cfpGot := {vals: V1Obj(), fixed: V1Obj(), rejected: V1Obj(), skipped: [], bad: 0, badLines: [], known: 0, pin: 0, version: ""}
+	cfpGot := {vals: V1Obj(), fixed: V1Obj(), rejected: V1Obj(), skipped: [], bad: 0, badLines: [], known: 0, pin: 0, secret: 0, version: ""}
 	cfpBy := V1Obj(), cfpSeen := V1Obj(), cfpFloor := V1Obj()
 	for each, cfpS in CfgList.Call()
 		if (cfpS.Has("def"))
@@ -335,6 +343,12 @@ CfgFileParse(text)
 		if (cfpKey = "netpin")
 			{
 			cfpGot.pin := 1
+			continue
+			}
+		;(the party secret: as the network PIN - never loaded from a file)
+		if (cfpKey = "partysecret")
+			{
+			cfpGot.secret := 1
 			continue
 			}
 		if (cfpKey = "mobradiusfloor" || cfpKey = "mobbodyfloor")
@@ -464,6 +478,8 @@ CfgFileNotes(got, items)
 		cfnOut.Push("Lines it couldn't read: " got.bad " (" CfgFileFew(got.badLines) ").")
 	if (got.pin)
 		cfnOut.Push("The network PIN in it is never loaded.")
+	if (got.secret)
+		cfnOut.Push("The party secret in it is never loaded.")
 	cfnBot := CfgFileVersion(), cfnNewer := false
 	if (got.version != "" && cfnBot != "")
 		{

@@ -26,7 +26,18 @@ names the game's own log gives for its own side.
     read of its own) goes to the leader once the leader asks ('hands' in its answer - an older leader never does); the
     leader's planner plans the team with it and each follower's card comes back in its own answer ('order') - its bot
     only logs it.
-Never sent: the game's login, anything from Credential Manager, the character's id, file paths, screenshots, gold."""
+  * The party secret (Settings: partysecret - the same on every PC; 0 none: the party as before, nothing signed): every
+    beat and every answer signed with a key made from it (PBKDF2, slow on purpose, once per secret - one message heard on
+    the network can't be tried against secrets quickly): HMAC-SHA256 over the message, the time and a nonce. A beat or
+    answer unsigned, wrongly signed, over SIG_AGE s off or one already taken (its nonce seen) is refused - and a refused
+    beat never takes a follower's place. A secret on one PC and none (or another) on the other: they don't party, and
+    both say so ("the party secret doesn't match - set the same party secret on every PC"). The secret comes only from
+    this PC's own AutoFarmer (/party, 127.0.0.1); it is never sent, logged or shown - only what's signed with it.
+Never sent: the game's login, anything from Credential Manager, the character's id, file paths, screenshots, gold, the
+party secret."""
+import functools
+import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
@@ -67,6 +78,19 @@ PORT_ZONE_AGE = 3.0     # s the leader has been in its zone before a follower sh
 LEADER_FRESH = 5.0      # s since the leader's answer: older, nothing's decided on it (as Party.ahk's 5 s)
 TP_STATES = ('wait', 'stuck', 'porting', 'refused')     # a follower's tp ('' following)
 MAX_PATH = 1024         # the longest request the leader's server takes (characters): a longer beat gets a 403
+# (the party secret - Settings: partysecret, the same on every PC; 0: none, nothing signed - the party as before)
+SECRET_SALT = b'wiz-maxxing-party'
+SECRET_ROUNDS = 200000  # PBKDF2's rounds for the key (~60 ms once per secret here; each guess at a secret as slow)
+SECRET_MAX = 999999999999   # the largest secret taken (Settings' own range is smaller)
+SIG_AGE = 60.0          # s a signed beat or answer is good for, by the PCs' clocks (more apart: refused)
+SIG_EXTRA = 110         # characters a signed beat is longer than its fields (&t=, &n=, &mac=) - the server takes them
+NONCE_KEEP = 4096       # the most nonces kept (each taken once): only signed ones go in - ~3 a second a follower
+SECRET_TEXT = "the party secret doesn't match - set the same party secret on every PC"
+# (the leader's server's X-Party-Refused, in a follower's words)
+REFUSED_TEXT = {'secret': SECRET_TEXT,
+                'clock': "the leader refused its beats: the two PCs' clocks are over a minute apart - set both to the "
+                         "time automatically",
+                'replay': 'the leader took that beat already (a replay?)'}
 NAME_RE = re.compile(r"^[\w .'-]{1,24}$")
 ZONE_RE = re.compile(r"^[\w/\\ .'-]{1,120}$")
 HOLD_RE = re.compile(r"^[\w .,'()/-]{0,80}$")
@@ -104,6 +128,29 @@ def _f(v):
 
 def _flag(v):
     return '1' if str(v) == '1' else '0'
+
+
+@functools.lru_cache(maxsize=4)
+def party_key(secret):
+    """the key a party secret signs with (PBKDF2-HMAC-SHA256, SECRET_ROUNDS rounds - made once per secret: a sniffed
+    message tried against secret after secret costs that much each); None for 0 (no secret)"""
+    if not secret:
+        return None
+    return hashlib.pbkdf2_hmac('sha256', str(int(secret)).encode('ascii'), SECRET_SALT, SECRET_ROUNDS)
+
+
+def sign_text(key, kind, data):
+    """the signature of data (bytes) as kind ('beat', or 'answer|<the beat's nonce>|<t>|<n>'): HMAC-SHA256, hex - as
+    netmon.py signs a command"""
+    return hmac.new(key, kind.encode('ascii') + b'|' + data, hashlib.sha256).hexdigest()
+
+
+def secret_of(v):
+    """the party secret as AutoFarmer sent it (/party's secret=): a whole number 0 to SECRET_MAX, else 0 (none)"""
+    s = str(v if v is not None else '').strip()
+    if s.endswith('.0'):
+        s = s[:-2]
+    return int(s) if re.fullmatch(r'\d{1,12}', s) and int(s) <= SECRET_MAX else 0
 
 
 def clean_state(q):
@@ -536,6 +583,14 @@ class Party:
         self.fails, self.next_beat = 0, 0.0
         self.id = '%08x' % random.getrandbits(32)
         self._said = {}                     # a log line -> (when it was last written, how many times it came since)
+        # (the party secret's key - party_key; None: no secret, nothing signed. The secret itself isn't kept here. The
+        # nonces of the signed beats or answers taken - each once -, and when a beat from each address was last refused
+        # in the log - once a minute an address. secret_refused: when a beat was last refused for the secret - the
+        # leader's party line says so for a minute: its status and debug.log, not only this log)
+        self.key = None
+        self.nonces = {}
+        self.refused_at = {}
+        self.secret_refused = 0.0
         threading.Thread(target=self._loop, name='party', daemon=True).start()
 
     def _log_once(self, msg, every=LOG_EVERY):
@@ -561,7 +616,18 @@ class Party:
         # (partyorders: this PC in the team's plan - plans: the leader's, only while it can plan; neither sent: off)
         orders = '1' if q.get('orders') == '1' else ''
         plans = '1' if q.get('plans') == '1' and orders == '1' else ''
+        # (the party secret: its key made here, outside the lock - once per secret, party_key's cache)
+        key = party_key(secret_of(q.get('secret')))
+        said = None
         with self.lock:
+            if key != self.key:
+                # (a secret set, changed or taken off: the followers heard so far - unsigned ones too - and their hands
+                # and orders are gone; each one signed right is back with its next beat. A follower: the leader's ask)
+                self.key = key
+                self.members, self.hands, self.orders, self.nonces = {}, {}, {}, {}
+                self.asked, self.order = None, None
+                said = ('party: a party secret is set - beats and answers signed, unsigned ones refused' if key else
+                        'party: no party secret - the party unsigned, as before')
             was_orders, was_plans = self.cfg.get('orders'), self.cfg.get('plans')
             was_at = (self.cfg.get('leader'), self.cfg.get('port'))
             self.cfg.update(role=role, port=port, leader=(q.get('leader') or '').strip()[:64],
@@ -588,6 +654,8 @@ class Party:
                 # (partyorders: no hand or order outlives its battle - a follower's, a leader's)
                 self.stash, self.order = None, None
                 self.hands, self.orders = {}, {}
+        if said:
+            self.log(said)
         self._serve()
         return self.lines()
 
@@ -681,7 +749,8 @@ class Party:
                      + (f' - {tries} tries' if tries > 1 else ''))
 
     def _handler(self):
-        """the leader's server's request handler (GET /party/beat only, from private addresses)"""
+        """the leader's server's request handler (GET /party/beat only, from private addresses; with a party secret, only
+        beats signed with it - check_beat - and its answers signed too)"""
         party = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -698,15 +767,26 @@ class Party:
                 except ValueError:
                     ok = False
                 u = urllib.parse.urlparse(self.path)
-                if not ok or len(self.path) > party.path_max() or u.path != '/party/beat':
+                # (a signed beat: its signature's fields on top of what the server takes)
+                most = party.path_max() + (SIG_EXTRA if 'mac=' in u.query else 0)
+                if not ok or len(self.path) > most or u.path != '/party/beat':
                     self.send_response(403)
                     self.end_headers()
                     return
-                q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+                # (the party secret: a beat not signed right - or signed, with none here - refused before it's looked
+                # at, said why in a header the follower reads; it takes no follower's place)
+                q, nonce, key, why = party.check_beat(u.query, ip)
+                if why:
+                    self.send_response(403)
+                    self.send_header('X-Party-Refused', why)
+                    self.end_headers()
+                    return
                 body = json.dumps(party.beat_in(q, ip)).encode('utf-8')
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(body)))
+                for k, v in party.sign_answer(body, nonce, key).items():
+                    self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -720,6 +800,119 @@ class Party:
         if srv is not None:
             srv.shutdown()
             srv.server_close()
+
+    # ------------------------------------------------------------------ the party secret (Settings: partysecret)
+    def _take_nonce(self, n, now):
+        """(self.lock held) a signed beat's or answer's nonce taken: False when it was taken already (a replay). The ones
+        older than 2 * SIG_AGE s forgotten (a message that old is refused by its time anyway); past NONCE_KEEP the oldest
+        half - only messages signed right get this far"""
+        for k in [k for k, at in self.nonces.items() if now - at > 2 * SIG_AGE]:
+            del self.nonces[k]
+        if n in self.nonces:
+            return False
+        if len(self.nonces) >= NONCE_KEEP:
+            for k in sorted(self.nonces, key=self.nonces.get)[:NONCE_KEEP // 2]:
+                del self.nonces[k]
+        self.nonces[n] = now
+        return True
+
+    def _serving_why(self, now):
+        """the leader's why while serving: a beat refused for the party secret in the last minute - said in its party
+        line (its status, debug.log), not only in this log - else ''. (Under the lock)"""
+        if 0 <= now - self.secret_refused < LOG_EVERY:
+            return "a follower's beat refused: " + SECRET_TEXT
+        return ''
+
+    def _refuse(self, ip, why, text):
+        """a beat from ip refused: text in the log - at most once a minute an address (a flood of bad beats is one
+        line). -> why (the X-Party-Refused code the follower reads)"""
+        now = time.time()
+        with self.lock:
+            if why == 'secret':
+                self.secret_refused = now
+            at = self.refused_at.get(ip)
+            if at is not None and 0 <= now - at < LOG_EVERY:
+                return why
+            if len(self.refused_at) > 256:
+                self.refused_at.clear()
+            self.refused_at[ip] = now
+        self.log(f'party: a beat from {ip} refused - {text}')
+        return why
+
+    def check_beat(self, query, ip):
+        """the leader's look at a beat's query for the party secret: (its fields, its nonce, the key it was checked
+        with, None), or (None, '', key, why) refused - why 'secret' (unsigned, signed with another secret, or signed
+        with none here), 'clock' (its time over SIG_AGE s off this PC's) or 'replay' (its nonce taken already). No
+        secret here and none on the beat: its fields as ever, nothing signed (an older follower's beat too)"""
+        with self.lock:
+            key = self.key
+        if key is None:
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+            if 'mac' in q:
+                return None, '', None, self._refuse(ip, 'secret', SECRET_TEXT + ' (that PC has one set, this one none)')
+            return q, '', None, None
+        m = re.fullmatch(r'(.*)&mac=([0-9a-f]{64})', query or '', re.S)
+        if not m:
+            return None, '', key, self._refuse(ip, 'secret', SECRET_TEXT + ' (its beat came unsigned: none set on that '
+                                                                           'PC, or an older version there)')
+        signed = m.group(1)
+        if not hmac.compare_digest(sign_text(key, 'beat', signed.encode('latin-1', 'replace')), m.group(2)):
+            return None, '', key, self._refuse(ip, 'secret', SECRET_TEXT + ' (its beat signed with another one)')
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(signed).items()}
+        t, n = q.pop('t', ''), q.pop('n', '')
+        if not re.fullmatch(r'\d{1,12}', t) or not re.fullmatch(r'[0-9a-f]{16}', n):
+            return None, '', key, self._refuse(ip, 'secret', SECRET_TEXT + " (its signature's time or nonce not "
+                                                                           "readable)")
+        now = time.time()
+        if abs(now - int(t)) > SIG_AGE:
+            return None, '', key, self._refuse(ip, 'clock', f"its time is {abs(now - int(t)):.0f} s off this PC's (over "
+                                                            f"{SIG_AGE:.0f}) - set both PCs' clocks to the time "
+                                                            "automatically")
+        with self.lock:
+            fresh = self._take_nonce(n, now)
+        if not fresh:
+            return None, '', key, self._refuse(ip, 'replay', 'a beat taken already came again (a replay?)')
+        return q, n, key, None
+
+    @staticmethod
+    def sign_answer(body, nonce, key):
+        """the leader's answer's signature headers for the beat with that nonce (bound to it: an answer can't be given
+        to another beat) - {} with no secret (key None)"""
+        if key is None or not nonce:
+            return {}
+        t, n = '%d' % time.time(), '%016x' % random.getrandbits(64)
+        return {'X-Party-T': t, 'X-Party-N': n, 'X-Party-Mac': sign_text(key, 'answer|%s|%s|%s' % (nonce, t, n), body)}
+
+    @staticmethod
+    def sign_beat(qs, key):
+        """a follower's beat's query (urlencoded) signed: (qs&t=..&n=..&mac=.., its nonce) - (qs, '') with no secret"""
+        if key is None:
+            return qs, ''
+        n = '%016x' % random.getrandbits(64)
+        s = '%s&t=%d&n=%s' % (qs, time.time(), n)
+        return s + '&mac=' + sign_text(key, 'beat', s.encode('latin-1', 'replace')), n
+
+    def check_answer(self, head, body, nonce, key):
+        """a follower's look at the leader's answer (head: its header by name, body: its bytes) to the beat with that
+        nonce, signed with key: None taken, else why not (words for the log and the status - no |). No secret here: as
+        ever, nothing looked at"""
+        if key is None:
+            return None
+        t, n, mac = (str(head(k) or '') for k in ('X-Party-T', 'X-Party-N', 'X-Party-Mac'))
+        if not mac:
+            return SECRET_TEXT + " (the leader's answer came unsigned: none set on that PC, or an older version there)"
+        if not re.fullmatch(r'\d{1,12}', t) or not re.fullmatch(r'[0-9a-f]{16}', n) or not hmac.compare_digest(
+                sign_text(key, 'answer|%s|%s|%s' % (nonce, t, n), body), mac):
+            return SECRET_TEXT + " (the leader's answer signed with another one)"
+        now = time.time()
+        if abs(now - int(t)) > SIG_AGE:
+            return (f"the leader's answer is {abs(now - int(t)):.0f} s off this PC's clock (over {SIG_AGE:.0f}) - set "
+                    "both PCs' clocks to the time automatically")
+        with self.lock:
+            fresh = self._take_nonce(n, now)
+        if not fresh:
+            return 'an answer from the leader taken already came again (a replay?) - left out'
+        return None
 
     # ------------------------------------------------------------------ state
     def _me(self):
@@ -815,14 +1008,30 @@ class Party:
                     self.state, self.why = 'error', 'the leader address isn\'t an address'
                 return
         q = self._beat_query()
+        # (the party secret: the beat signed - its answer looked at with the same key)
+        with self.lock:
+            key = self.key
+        qs, nonce = self.sign_beat(urllib.parse.urlencode(q), key)
         try:
             c = http.client.HTTPConnection(host, port, timeout=1.5)
-            c.request('GET', '/party/beat?' + urllib.parse.urlencode(q))
+            c.request('GET', '/party/beat?' + qs)
             r = c.getresponse()
             body = r.read(16384)
             c.close()
+            refused = r.getheader('X-Party-Refused') if r.status == 403 else None
+            if refused:
+                # (the leader's server refused it for the party secret - said once a minute)
+                why = REFUSED_TEXT.get(refused, 'the leader refused its beat')
+                self._log_once('party: ' + why)
+                self._fail(why)
+                return
             if r.status != 200:
                 raise OSError(f'the leader answered {r.status}')
+            bad = self.check_answer(r.getheader, body, nonce, key)
+            if bad:
+                self._log_once('party: ' + bad)
+                self._fail(bad)
+                return
             d = json.loads(body.decode('utf-8'))
             if not isinstance(d, dict):
                 raise ValueError('not an object')
@@ -916,7 +1125,7 @@ class Party:
                         self.members.pop(k, None)
                     self._prune_orders(t0)
                     if role == 'leader' and self.server is not None:
-                        self.state, self.why = 'serving', ''
+                        self.state, self.why = 'serving', self._serving_why(t0)
                     elif role == 'off':
                         self.state, self.why = 'off', ''
                 if role == 'follower' and t0 >= self.next_beat:
