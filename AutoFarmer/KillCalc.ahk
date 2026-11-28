@@ -2659,8 +2659,15 @@ BoostMisfitDiscard()
 			continue
 			}
 		bmdX := Round(bmdB.l + bmdB.w / 2), bmdY := Round(bmdB.t + bmdB.h * 0.6)
+		;(a round's cast you took over in the middle of, or F6: your pointer left where it is, nothing discarded -
+		;Autofarmer.ahk RoundYield, as DiscardCard)
+		if (RoundYield("a discard"))
+			break
 		MoveToCard(bmdX, bmdY)
 		s(Stats.Has("clickwait") ? Stats["clickwait"] : 40)
+		;(you at the keys or mouse during the wait - RoundYield: not clicked)
+		if (RoundYield("a discard"))
+			break
 		;(another program's window over Wizard101 there - GameUnderMouse, Autofarmer.ahk: not clicked - as ClickAt)
 		if (!GameInTray && !GameUnderMouse("a discard"))
 			break
@@ -2718,8 +2725,15 @@ BoostOffSchoolDiscard()
 		if (V1IsFunc("DiscardIsTc") && DiscardIsTc(Round(bosB.l + bosB.w / 2)))
 			continue
 		bosX := Round(bosB.l + bosB.w / 2), bosY := Round(bosB.t + bosB.h * 0.6)
+		;(a round's cast you took over in the middle of, or F6: your pointer left where it is, nothing discarded -
+		;Autofarmer.ahk RoundYield, as DiscardCard)
+		if (RoundYield("a discard"))
+			return 0
 		MoveToCard(bosX, bosY)
 		s(Stats.Has("clickwait") ? Stats["clickwait"] : 40)
+		;(you at the keys or mouse during the wait - RoundYield: not clicked)
+		if (RoundYield("a discard"))
+			return 0
 		;(another program's window over Wizard101 there - GameUnderMouse, Autofarmer.ahk: not clicked - as ClickAt)
 		if (!GameInTray && !GameUnderMouse("a discard"))
 			return 0

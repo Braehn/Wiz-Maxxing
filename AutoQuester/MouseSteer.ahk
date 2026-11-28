@@ -32,7 +32,8 @@ global MsStandGot
 ;(v2-only) How much further than MsK says a turn from standing turns him (turned / asked, learned from each one read back of
 ;30 degrees or more; "" not yet: 1). MsK is measured running - read 40 ms after each slide, the wizard still following the
 ;camera - and a turn from standing has no look on the way to put that right: 2026-11-26/27 nine misses in a row went 1.3-1.8
-;times too far (131 wanted, 202 turned)
+;times too far (131 wanted, 202 turned). Kept from run to run (standk: in resources\nav_calibration.txt - Walker.ahk
+;WalkNavLoad, WalkNavSave), or each run's first turn from standing went that far too far again
 global MsStandK
 ;Why the last facing read failed (NavWhy then - MouseSteerYaw puts the walker's back), the right button pressed as a raw
 ;mouse_event for the rest of the run (1: the bot's own press didn't reach the game and that one turned him - MouseTurn,
@@ -593,6 +594,8 @@ MouseSteerGaveUp()
 ;Turn). Each way it doesn't turn him is said in debug.log (MouseSteerNote)
 MouseStandTurn(h)
 	{
+	;(the standing worth as last kept in resources\nav_calibration.txt - or read from it at the start: "-" not looked at yet)
+	static msKept := "-"
 	global MsStandGot, MsK, MsKSign, MsTriedAt, KeysDown, HeldW, WkWalkFrom, MsStandMiss, WkTurnAt, MsStandOff ; (v1 globals it sets)
 	global MsStandK ; (sets)
 	MsStandGot := ""
@@ -708,6 +711,14 @@ MouseStandTurn(h)
 			MsStandK := Min(2, Max(0.6, V1IsNum(MsStandK) ? MsStandK * 0.6 + msSk * msRatio * 0.4 : msSk * msRatio))
 			if (Abs(MsStandK - msWas) >= 0.05)
 				MouseSteerNote("a turn from standing went " Round(msRatio, 2) " times as far as asked (" Round(h) " asked, " Round(msReal) " turned) - its worth now " Round(MsStandK, 2) " times the running one's")
+			;(kept for the next run - standk: in resources\nav_calibration.txt, beside the memory's sign and scales, written
+			;whole or not at all: Walker.ahk WalkNavSave, WalkNavLoad - so a run's first turn from standing isn't the 1.5x
+			;overshoot this learns away. Once it's moved 0.05 from what's kept: small steps add up too, a file write each turn
+			;doesn't. WkNavFile blank: WalkerInit hasn't read the file - nothing written over it)
+			if (msKept = "-")
+				msKept := msSk
+			if (Abs(MsStandK - msKept) >= 0.05 && WkNavFile != "")
+				msKept := MsStandK, WalkNavSave()
 			}
 		}
 	;(off from h by the wrap - a turn of 180 reads -180 as often as 180)

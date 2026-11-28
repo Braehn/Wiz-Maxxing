@@ -464,8 +464,14 @@ class Nav(unittest.TestCase):
         nv = FakeNav(self.wd, self.hm, self.bm)
         nv.st = object()                           # (the game changed between the readers and the lock)
         self.assertEqual(B.nav_tree(nv), (None, "the game changed"))
+        # (no GameClient signature in this build: st None, the readers made on the light attach - NavMem._game - read)
         nv = FakeNav(self.wd, self.hm, self.bm)
-        nv._bag_readers = None                     # (anything thrown: never into the server)
+        nv.st, nv._light = None, self.wd
+        nv._game = lambda: nv.st if nv.st is not None else nv._light
+        t, why = B.nav_tree(nv, "SpellSelectionWindow/passButton")
+        self.assertEqual((why, [r["name"] for r in t["rows"]]), ("", ["passButton"]))
+        nv = FakeNav(self.wd, self.hm, self.bm)
+        nv._bag_readers = None                    # (anything thrown: never into the server)
         t, why = B.nav_tree(nv)
         self.assertIsNone(t)
         self.assertIn("window tree failed", why)

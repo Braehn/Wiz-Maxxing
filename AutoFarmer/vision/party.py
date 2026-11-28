@@ -52,6 +52,13 @@ FRESH = 3.0             # s a reading of the wizard's place is good for (older: 
 MAX_DOORS = 3           # the leader's last doors kept and sent (a follower behind by up to that many zones)
 DOOR_GAP = 90.0         # s at most between the last reading in a zone and the first in the next for a door (a slow
                         # loading screen, with room): longer - the game closed, a relog, the party off a while -, no door
+DOOR_SURE_GAP = 25.0    # ...and over this (s) only with a loading screen seen: the leader's own AutoFarmer's loading flag
+                        # (the game's log's zone transfer - Walker.ahk WalkZone: real ones take 1-16 s) 1 in the gap, or
+                        # its last readings in the old zone zoning (no body, the old zone kept into the loading screen -
+                        # here's own, so a leader played by hand, its walker never looking at the log, too). A Reconnect
+                        # back in 25-90 s in another zone - outside the dungeon - has neither: no door
+DOOR_LOAD_SLACK = 5.0   # s before the old zone's last reading the loading flag may have been said and still count (the
+                        # game keeps the old zone into its loading screen; the flag looked at every 3 s)
 DOOR_WINDOW = 1.5       # s before a zone change its trail is looked at: the door's way on, and walked or not...
 WALK_MIN = 60.0         # ...walked: this many units or more covered in it (walking is ~1000 units a second - Walker.ahk;
                         # stood still before End / Home / a sigil / a friend's teleport: 0)
@@ -75,11 +82,15 @@ KIND_RE = re.compile(r'[a-z]{1,16}')               # a card's kind (handmem's: d
 MARK_RE = re.compile(r'[a-z]{1,10}')               # what the simulator reads off a card's name: resh, tower, an enchant
 TARGET_RE = re.compile(r"[A-Za-z0-9 .'-]{1,40}")   # the enemy an order is aimed at (its name - no ( ) : | or line break)
 # (a marker: no order for a follower's hand this round, and why - a code; the follower says it in its own words)
-MARK_WHYS = ('late', 'old', 'noplay', 'noplan')
+MARK_WHYS = ('late', 'old', 'noplay', 'noplan', 'few', 'notime')
 MARK_TEXT = {'late': "the leader planned this round before this wizard's hand got there",
              'old': "the leader had only an old hand of this wizard's",
              'noplay': "the team's plan gave this wizard no play",
-             'noplan': "the leader's round went another way - no team plan this round"}
+             'noplan': "the leader's round went another way - no team plan this round",
+             'few': "the leader's plan for this wizard had too few rollouts in its time to go by",
+             'notime': "the leader had no time left in its round to plan this wizard"}
+ORDER_MIN_N = 10        # rollouts a play at least for a follower's order to be sent (fewer: a rollout's or two's luck -
+                        # battlesim.plan_team's own "only N rollouts" note): a 'few' marker instead
 
 
 def _f(v):
@@ -498,6 +509,7 @@ class Party:
         self.cfg = {'role': 'off', 'name': '', 'leader': '', 'port': PORT, 'bind': '', 'orders': '', 'plans': ''}
         self.ahk = {}                       # what AutoFarmer said last (clean_state)
         self.ahk_at = 0.0
+        self.loading_at = 0.0               # when AutoFarmer last said loading 1 (a zone transfer by the game's log)
         self.mem = {}                       # zone, x, y, z, yaw, at - read here
         self.trail = []                     # (t, zone, x, y, z, zoning) of the last few seconds (the door) - zoning:
                                             # navmem's 'object' reading (the wizard has no body)
@@ -565,6 +577,9 @@ class Party:
                 # (the leader stopped planning: its followers' next answers lack 'hands' - their waits end)
                 self.hands, self.orders = {}, {}
             self.ahk, self.ahk_at = clean_state(q), time.time()
+            if self.ahk['loading'] == '1':
+                # (a loading screen by the game's log - a gap in the readings over DOOR_SURE_GAP is a door only with it)
+                self.loading_at = self.ahk_at
             if self.ahk['battle'] == '1' and self.battle_spot is None and self.mem.get('x') is not None:
                 self.battle_spot = (self.mem['x'], self.mem['y'], self.mem['z'])
             elif self.ahk['battle'] != '1':
@@ -932,12 +947,23 @@ class Party:
         said = None
         with self.lock:
             last = self.trail[-1] if self.trail else None
-            if last and last[1] != r['zone'] and now - last[0] > DOOR_GAP:
+            gap = now - last[0] if last else 0.0
+            if last and last[1] != r['zone'] and gap > DOOR_GAP:
                 # (its last reading in the old zone is from long ago - the game closed or unreadable, a relog: where it
                 # was then is no door to this zone, and a follower sent there would push on into nothing)
                 self.trail = []
-                said = (f'party: {last[1]} -> {r["zone"]} after {now - last[0]:.0f} s with no reading - not a door '
+                said = (f'party: {last[1]} -> {r["zone"]} after {gap:.0f} s with no reading - not a door '
                         '(the game closed or not readable a while)')
+            elif (last and last[1] != r['zone'] and gap > DOOR_SURE_GAP and self.loading_at < last[0] - DOOR_LOAD_SLACK
+                  and not any(len(p) > 5 and p[5] for p in self.trail
+                              if p[1] == last[1] and last[0] - p[0] <= DOOR_LOAD_SLACK)):
+                # (longer than a loading screen, none said by the game's log and none seen here - its last readings in
+                # the old zone with a body to the end: a Reconnect that landed outside the dungeon, the game restarted
+                # quickly: where it was mid-walk then is no door, and a door marked walked with a fresh age would keep a
+                # follower from the teleport that gets it there)
+                self.trail = []
+                said = (f'party: {last[1]} -> {r["zone"]} after {gap:.0f} s with no reading and no loading screen (by '
+                        "the game's log or zoning reads) - not a door (a relog?)")
             elif last and last[1] != r['zone']:
                 # (the zone changed: the last spot in the old one, and the way it was going there - from ~1.5 s before;
                 # walked or not - it stood still: a teleport, no door a follower can walk through. Both from its readings
@@ -1128,17 +1154,21 @@ class Party:
         except Exception as e:  # noqa: BLE001 - the mates as AutoFarmer sent them
             return (text if isinstance(text, str) else ''), [], ["the mates' hands couldn't be filled (%r)" % (e,)]
 
-    def set_orders(self, orders, used, foe_names, rnd):
+    def set_orders(self, orders, used, foe_names, rnd, unplanned=None):
         """(the leader's /plan with hands=party, after plan_team) each follower's order for its next beat: its play
         (plan_team's order with who k + 1 - the card's place i in the hand it sent, its tid and kind, the enemy's name
         it's aimed at - 'all' an aoe -, won % and rollouts; never the card's name: the follower names it from its own
-        hand) or a marker (tag '': why a code - late, old, noplay); nothing for a follower whose hand wasn't in. Only
-        with partyorders on and the leader planning. Never raises"""
+        hand) or a marker (tag '': why a code - late, old, noplay, few - its play ranked on under ORDER_MIN_N rollouts,
+        noise more than a plan -, notime - plan_team's unplanned, its who in unplanned: no time for a round of its plays,
+        not a plan that gave it none); nothing for a follower whose hand wasn't in. Only with partyorders on and the
+        leader planning. -> [(who, name)] of the followers whose play was held back as 'few' (for the leader's teamnote,
+        and its order| line left out - battlesim.team_lines' held). Never raises"""
+        few = []
         try:
             now = time.time()
             with self.lock:
                 if self.cfg['role'] != 'leader' or self.cfg.get('orders') != '1' or self.cfg.get('plans') != '1':
-                    return
+                    return few
                 for k, u in enumerate(used or []):
                     if not isinstance(u, dict) or not u.get('fid'):
                         continue
@@ -1148,8 +1178,17 @@ class Party:
                         continue
                     o = next((x for x in orders or [] if isinstance(x, dict) and x.get('who') == k + 1), None)
                     if o is None:
-                        self.orders[u['fid']] = {'tag': '', 'duel': u.get('duel'), 'round': rnd, 'why': 'noplay',
+                        # (no order: no time for a round of its plays - plan_team's unplanned -, else the plan gave it none)
+                        why = 'notime' if isinstance(unplanned, (list, tuple, set)) and k + 1 in unplanned else 'noplay'
+                        self.orders[u['fid']] = {'tag': '', 'duel': u.get('duel'), 'round': rnd, 'why': why,
                                                  'at': now}
+                        continue
+                    if int(o.get('n') or 0) < ORDER_MIN_N:
+                        # (ranked on a rollout or a few - a full party in its ~550 ms: each pick that rollout's luck,
+                        # not a plan - told so, not sent as the leader's card)
+                        self.orders[u['fid']] = {'tag': '', 'duel': u.get('duel'), 'round': rnd, 'why': 'few',
+                                                 'at': now}
+                        few.append((k + 1, u.get('name') or '?'))
                         continue
                     aim = o.get('aim')
                     if o.get('kind') == 'aoe':
@@ -1164,6 +1203,7 @@ class Party:
                                              'why': '', 'at': now}
         except Exception as e:  # noqa: BLE001 - no orders this round
             self._log_once(f'party: the orders couldn\'t be kept ({e!r})')
+        return few
 
     def no_plan(self, rnd):
         """(/partyorder?noplan=, the leader's AutoFarmer at its round's end) a 'noplan' marker for each follower whose

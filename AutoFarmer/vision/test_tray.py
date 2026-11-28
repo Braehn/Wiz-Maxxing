@@ -100,7 +100,8 @@ class TrayWiring(unittest.TestCase):
             self.assertEqual(len(found), 1, key)
             self.assertRegex(found[0], r'\bkind: "check"', key)
             self.assertRegex(found[0], r'\bdef: 0\b', key)
-            self.assertRegex(found[0], r'label: "[^"]*\(untried\)"', key)
+            # (no "untried" note in the window any more - settings seen working get a * instead: Settings.ahk CfgTried)
+            self.assertNotRegex(found[0], r'(?i)label: "[^"]*(untried|not tried)', key)
             order.append(self.cfg.index('key: "%s"' % key))
         self.assertLess(self.cfg.index('key: "gamefront"'), order[0])
         mine, follow = [], False

@@ -289,8 +289,10 @@ Files
 	                          the screen (uses ..\AutoFarmer\Ocr.ahk)
 	resources\arrow_refs.txt  the 16 captured arrow shapes (bright yellow)
 	resources\arrow_refs_hue.txt  the same shapes for the shadow colour test
-	resources\nav_calibration.txt  what it learned about the game's memory
-	                          (made by itself; delete it to learn again)
+	resources\nav_calibration.txt  what it learned about the game's memory,
+	                          and how far a turn from standing by the mouse
+	                          goes (standk:) (made by itself; delete it to
+	                          learn again)
 	resources\testframes\     captured arrows for testing ArrowReader
 	backups\                  the old 2018 AutoQuester, and copies from before
 	                          each round of changes

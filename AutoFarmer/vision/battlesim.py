@@ -3377,15 +3377,18 @@ def plan_team(state, me, foes, opts=None, n=60, horizon=None, budget_ms=PLAN_BUD
     other wizards on my side): a play for me and for each mate whose hand is known, by coordinate descent - each in
     turn tries its plays (plan_round's: every card that can go now at each enemy, and a pass) with the others' fixed (at
     first each one's own chain - its role's way), the best kept; passes times round. Every play on the same random
-    numbers (rollout k's rng the same for each); the time split evenly over the turns - one round of each wizard's plays
-    at least in the first pass (each needs a play), none past its turn's share after that (a round cut short dropped);
-    a pass after the first only when the first round's time says the budget fits TEAM_PASS_N rollouts a play a pass
-    (or n, fewer), and only while there's time left. A mate whose hand isn't known plays its role's way (Mate). ->
-    {orders: [{who (0 me, k the mate - state.mates[k - 1]), name, seat, i (in its hand; None the pass), card, tid,
-    kind, aim, n, won, value, why ("won N% in R rollouts", then ", with <card>" when a Sharpen / Potent goes on it)}]
-    (in cast order), n (rollouts a play, the last turn's), ms, why [notes]}. Never raises"""
+    numbers (rollout k's rng the same for each); the time split evenly over the turns - in the first pass one round of a
+    wizard's plays at least, but only while that round fits the whole budget (by the rollouts' time so far: a wizard
+    whose round won't fit, or is cut before its first rollout a play, plays its own chain, gets no order and is named in
+    unplanned and the "no time to plan" note - so with a small budget not every wizard with a known hand has an order),
+    none past its turn's share after that (a round cut short dropped); a pass after the first only when the first
+    round's time says the budget fits TEAM_PASS_N rollouts a play a pass (or n, fewer), and only while there's time
+    left. A mate whose hand isn't known plays its role's way (Mate). -> {orders: [{who (0 me, k the mate -
+    state.mates[k - 1]), name, seat, i (in its hand; None the pass), card, tid, kind, aim, n, won, value, why ("won N%
+    in R rollouts", then ", with <card>" when a Sharpen / Potent goes on it)}] (in cast order), unplanned [who - no time
+    for a round of its plays: no order], n (rollouts a play, the last turn's), ms, why [notes]}. Never raises"""
     t0 = time.perf_counter()
-    out = {"orders": [], "n": 0, "ms": 0, "why": []}
+    out = {"orders": [], "unplanned": [], "n": 0, "ms": 0, "why": []}
     try:
         foes = list(foes or [])
         opts = opts or Opts(boss=any(f.boss for f in foes))
@@ -3414,22 +3417,37 @@ def plan_team(state, me, foes, opts=None, n=60, horizon=None, budget_ms=PLAN_BUD
         span = max(1.0, float(budget_ms)) / 1000.0
         end = t0 + span
         t, p = 0, 0
+        rolls, roll_s = 0, 0.0                   # (the rollouts so far and their time: the next one's time, about)
+        unplanned = []                           # (wizards with no round in the time: their own chain, no order)
         while p < npass:
             p += 1
             for k in who:
-                if p > 1 and time.perf_counter() >= end:
+                now = time.perf_counter()
+                if p > 1 and now >= end:
                     break           # (a later pass: only while there's time left - the first pass's picks stand)
                 deadline = t0 + span * (t + 1) / turns
                 t += 1
+                per = roll_s / rolls if rolls else 0.0
+                if rolls and now + per * len(cands[k]) > end:
+                    # (one round of its plays would go past the whole budget, by the rollouts' time so far: not
+                    # started - the first pass: it plays its own chain, and no order for it; a later one: its pick stands)
+                    if p == 1:
+                        unplanned.append(k)
+                    continue
                 acc = {c: [] for c in cands[k]}
+                rest = who[who.index(k) + 1:] if p == 1 else []
                 j = 0
                 t1 = time.perf_counter()
                 while j < n:
                     rs = (int(base) * 1000003 + j) & 0xFFFFFFFFFFFF
                     cut = False
                     for c in cands[k]:
-                        if j and time.perf_counter() >= deadline:
-                            cut = True      # (past its share in a round after the first: that round dropped below)
+                        # (a round after the first: past its turn's share. Its first: past the whole budget, or the
+                        # next rollout would take it there - a tiny budget kept, not overrun by a round of every
+                        # wizard's plays. Either way that round's dropped below)
+                        tc = time.perf_counter()
+                        if (j and tc >= deadline) or (not j and rolls and tc + roll_s / rolls > end):
+                            cut = True
                             break
                         b = _Battle.from_state(state, me, foes, opts, random.Random(rs))
                         pl = {w: v for w, v in fixed.items() if w != 0 and v is not False}
@@ -3444,6 +3462,7 @@ def plan_team(state, me, foes, opts=None, n=60, horizon=None, budget_ms=PLAN_BUD
                             i, aim = mine
                             r = b.run_from(None if i is None else b.hand[i], aim, horizon, plays=pl)
                         acc[c].append(_rollout(r, b, total0, horizon))
+                        rolls, roll_s = rolls + 1, roll_s + (time.perf_counter() - tc)
                     if cut:
                         for c in acc:
                             del acc[c][j:]
@@ -3460,6 +3479,19 @@ def plan_team(state, me, foes, opts=None, n=60, horizon=None, budget_ms=PLAN_BUD
                             out["why"].append("one pass only (too little time for a second)")
                     if time.perf_counter() >= deadline:
                         break
+                    if rest and rolls:
+                        # (the first pass: another round of this wizard's plays only while the wizards still to come
+                        # would still have time for their first after it, by the rollouts' time so far - not two or
+                        # three rounds of the first ones' and the last follower's "no time to plan")
+                        per = roll_s / rolls
+                        if time.perf_counter() + per * (len(cands[k]) + sum(len(cands[w]) for w in rest)) > end:
+                            break
+                if not j:
+                    # (its first round cut - no rollout a play: the first pass, its own chain and no order; a later
+                    # pass, its pick stands)
+                    if p == 1:
+                        unplanned.append(k)
+                    continue
                 ranked = sorted(acc, key=lambda c: (-statistics.mean(x[3] for x in acc[c]), c[0] is None))
                 fixed[k] = ranked[0]
                 rs_ = acc[ranked[0]]
@@ -3467,8 +3499,8 @@ def plan_team(state, me, foes, opts=None, n=60, horizon=None, budget_ms=PLAN_BUD
                            "value": statistics.mean(x[3] for x in rs_)}
                 out["n"] = len(rs_)
         for k in probe.wizards():
-            if k not in fixed:
-                continue
+            if fixed.get(k, False) is False:
+                continue            # (not in the plan, or no round of its plays in the time: no order)
             i, aim = fixed[k]
             probe._swap(k)
             try:
@@ -3483,6 +3515,11 @@ def plan_team(state, me, foes, opts=None, n=60, horizon=None, budget_ms=PLAN_BUD
             o["why"] = "won %d%% in %d rollouts" % (round(100 * o["won"]), o["n"]) + (
                 ", with %s" % sh.name if sh is not None else "")
             out["orders"].append(o)
+        out["unplanned"] = list(unplanned)
+        if unplanned:
+            out["why"].append("no time to plan %s in the %d ms given - %s own way, no order" % (
+                ", ".join("me" if k == 0 else (probe.side[k].name or "seat %s" % probe.side[k].seat) for k in unplanned),
+                budget_ms, "its" if len(unplanned) == 1 else "their"))
         low = min((v["n"] for v in best.values()), default=0)
         if low and low < 10:
             out["why"].append("only %d rollouts a play in the time given (%d ms)" % (low, budget_ms))
@@ -3495,13 +3532,16 @@ def plan_team(state, me, foes, opts=None, n=60, horizon=None, budget_ms=PLAN_BUD
     return out
 
 
-def team_lines(tp, foes):
+def team_lines(tp, foes, held=()):
     """/plan's team answer (teamplan=1) of a plan_team result: order|who|seat|name|i|tid|kind|target|won %|why|card - one
-    for me (who 0) and each mate planned, in cast order; teamnote|text"""
+    for me (who 0) and each mate planned, in cast order - none for a who in held (a follower's order the party held back:
+    party.py set_orders - not sent, so not logged as told); teamnote|text"""
     def cell(v):
         return "" if v is None else str(v).replace("|", "/").replace("\n", " ")
     out = []
     for o in (tp or {}).get("orders") or []:
+        if o.get("who") in held:
+            continue
         if o["kind"] == "aoe":
             tgt = "all"
         elif o["aim"] is not None and 0 <= o["aim"] < len(foes):

@@ -473,7 +473,9 @@ def enum_by_prop(img, prop, lo, tgt):
 class LightAttach:
     """The game opened as navmem's _Attached does - its read-only Proc (PROCESS_VM_READ | PROCESS_QUERY_INFORMATION) -
     for the cards when a signature the walker needs (GameClient, location) isn't in this build: only the module, its
-    type names and the GUI manager's candidate statics (navmem's GUIMGR_HUD signature, voted)"""
+    type names and the GUI manager's candidate statics (navmem's GUIMGR_HUD signature, voted) - enough for the hand's
+    reader, so the game's windows by name (bagmem's gui: the login box, a message box) and the GUI root's size are read
+    on it too (navmem NavMem._ensure_light)"""
 
     def __init__(self, pid, log=None):
         self.log = log or (lambda msg: None)
@@ -502,6 +504,11 @@ class LightAttach:
 
     def close(self):
         self.p.close()
+
+    def gameclient(self):
+        """no GameClient here (its signature is why the game was opened this way): a reader that finds the wizard's
+        object through it - the backpack's, bagmem BagMem.player - says so, as for a GameClient it can't read"""
+        raise N.ReadError("the GameClient signature isn't in this build - the game opened for the cards and windows alone")
 
 
 # ============================================================================ the name tables

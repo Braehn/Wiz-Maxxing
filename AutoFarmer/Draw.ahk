@@ -196,8 +196,15 @@ DrawMakeRoom(ans)
 	if (!IsObject(best))
 		return ""
 	x := Round(best[2] + best[4] / 2), y := Round(best[3] + best[5] * 0.6)
+	;(a round's cast you took over in the middle of, or F6: your pointer left where it is, nothing discarded -
+	;Autofarmer.ahk RoundYield, as DiscardCard)
+	if (RoundYield("a discard"))
+		return ""
 	MoveToCard(x, y)
 	s(Stats.Has("clickwait") ? Stats["clickwait"] : 40)
+	;(you at the keys or mouse during the wait - RoundYield: not clicked)
+	if (RoundYield("a discard"))
+		return ""
 	;(another program's window over Wizard101 there - GameUnderMouse, Autofarmer.ahk: not clicked - as ClickAt)
 	if (!GameInTray && !GameUnderMouse("a discard"))
 		return ""

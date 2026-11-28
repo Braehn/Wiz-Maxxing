@@ -4606,6 +4606,13 @@ SpeedSetIn(fast, why, force)
 	static spLostSaid := 0
 	global SpeedNow, SpeedSentAt ; (v1 globals it sets)
 	want := (fast && SpeedOn()) ? SpeedFactor() : 1
+	;(the fast key only while the walker's own walk is still on: W held by it, walking on (F8), the bot on (F6 - WalkBotOn),
+	;the game in front, you not seen this step - WalkMayPress, as HoldW asks before W. Asked again here, in the Critical: an
+	;F6 between SpeedWalking's looks and this Critical sent 1x and let go of W, and the fast key after it left the game sped
+	;up with the bot off - the main loop's bot-off branch never sends 1x again (review gap3-4). 1x wanted then instead: sent
+	;only if it isn't at 1x already)
+	if (want > 1 && !(HeldW && WalkMayPress()))
+		want := 1, why := "not walking any more (" (!WalkBotOn() ? "the bot's off" : !Walking ? "walking off" : !HeldW ? "W let go" : !GameActive() ? "Wizard101 not in front" : "you at the keyboard or mouse") ")"
 	SpeedNow := SpeedNow ? SpeedNow : 1
 	if (want = SpeedNow && !(force && want = 1 && (SpeedSentAt || SpeedSetting())))
 		return
@@ -7661,11 +7668,13 @@ WalkNavOwnScale(zone)
 
 ;What was learned about the game's memory, from resources\nav_calibration.txt: WkNavSign (which way round its
 ;heading is - a first guess till it's checked; once it has been, it's steered by from the start) and the arrow's
-;distance per game unit, for each zone and all of them (WkNavScale is the one in use)
+;distance per game unit, for each zone and all of them (WkNavScale is the one in use); and how far a turn from standing
+;by the mouse goes (MouseSteer.ahk MsStandK - kept in this file too, no new one)
 WalkNavLoad()
 	{
 	global WkNavSign, WkNavChecked, WkNavZScales, WkNavScaleAll, WkNavScaleZone, WkNavFile, WkNavScale, WkNavSignSaved ; (v1 globals it sets)
 	global WkNavTrusted, WkNavAgree ; (v1 globals it sets)
+	global MsStandK ; (sets)
 	WkNavSign := 1, WkNavChecked := 0, WkNavZScales := V1Obj(), WkNavScaleAll := "", WkNavScaleZone := ""
 	dir := AqDir()
 	WkNavFile := dir "\resources\nav_calibration.txt"
@@ -7679,6 +7688,10 @@ WalkNavLoad()
 			WkNavScaleAll := m[1] + 0
 		else if (RegExMatch(A_LoopReadLine, "^\s*zone\s*:\s*(.+?)\s*\|\s*(\d+(?:\.\d+)?)\s*$", &m) && m[2] > 0)
 			WkNavZScales[m[1]] := m[2] + 0
+		;(a turn from standing by the mouse's own worth, times the running one's - MouseSteer.ahk MsStandK, learned last run:
+		;the first turn from standing of this one by it, not the 1.5x overshoot that learns it again. Within its 0.6-2)
+		else if (RegExMatch(A_LoopReadLine, "^\s*standk\s*:\s*(\d+(?:\.\d+)?)\s*(;.*)?$", &m) && m[1] + 0 >= 0.6 && m[1] + 0 <= 2)
+			MsStandK := m[1] + 0
 		}
 	else  ; (v1: a file that isn't there - nothing read; v2 throws without the else)
 		{
@@ -7698,9 +7711,11 @@ WalkNavSave()
 		. "; sign: 1 or -1, which way round the memory's heading is compared with the arrow's`n"
 		. "; checked: 1 once the sign has been checked (the arrow agreed, or a turn went the way it said)`n"
 		. "; zone: a zone's own scale (zone|scale) - it differs from zone to zone`n"
+		. "; standk: how much further than a running turn's count a turn from standing by the mouse turns the wizard`n"
 		. (V1Gt(WkNavScaleAll, 0) ? "scale:" Round(WkNavScaleAll, 4) "`n" : "")
 		. "sign:" WkNavSign "`n"
 		. "checked:" (WkNavChecked ? 1 : 0) "`n"
+		. (V1IsNum(MsStandK) ? "standk:" Round(MsStandK, 4) "`n" : "")
 	for zone, sc in WkNavZScales
 		text .= "zone:" zone "|" Round(sc, 4) "`n"
 	V1Do(FileDelete, WkNavFile ".tmp")

@@ -381,8 +381,12 @@ PlannerTeamText(ans)
 			pttNotes .= (pttNotes = "" ? "" : " / ") SubStr(A_LoopField, 10)
 		}
 	pttNotes := SubStr(pttNotes, 1, 200)
+	;(no order for any follower: with notes, its hands were there - held back, too few rollouts to go by or no time to
+	;plan them, the notes say which - not "no hand"; with none, no follower's hand was known. 2026-11-28 re-check)
+	if (!pttOrders.Length && pttNotes != "")
+		return "Plan: the team's round - no follower's order this round (partyorders) - " pttNotes
 	if (!pttOrders.Length)
-		return "Plan: the team's round - no follower's hand for this round (partyorders)" (pttNotes != "" ? " - " pttNotes : "")
+		return "Plan: the team's round - no follower's hand for this round (partyorders)"
 	pttT := ""
 	for pttI, pttF in pttOrders
 		{

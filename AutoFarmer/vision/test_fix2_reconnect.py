@@ -310,7 +310,8 @@ class LoginRules(unittest.TestCase):
         login = lg[lg.index('if (RcState = "login")'):]
         self.assertLess(login.index('if (RcOtherClients())'), login.index('RcMarkBad()'))
         self.assertRegex(login, r'RcLoginMem\(&rcBoxWhy, &rcBoxSeen, , , &rcBoxMemOk, &rcBoxUp\)\s*'
-                                r'if \(rcBoxMemOk && !rcBoxUp\)\s*\{\s*RcLogMsg\([^\n]*\)\s*return')
+                                r'rcBoxPinned := RcPid && GamePid\(\) = RcPid\s*'
+                                r'if \(rcBoxPinned && rcBoxMemOk && !rcBoxUp\)\s*\{\s*RcLogMsg\([^\n]*\)\s*return')
         self.assertIn('seen := 1, boxUp := 1', code(function(self.rc, 'RcLoginMem')))
         o = code(function(self.rc, 'RcOtherClients'))
         self.assertIn('CarryGameWins.Call()', o)

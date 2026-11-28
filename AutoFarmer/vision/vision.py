@@ -3666,12 +3666,24 @@ def plan_lines_for(q, cards_reader=None, battle_reader=None, ctx=None):
             tleft = budget - int((time.monotonic() - t0) * 1000) - 15
             tp = B.plan_team(state, me, foes, opts, n=int(fl('n', B.PLAN_N)), budget_ms=max(20, tleft),
                              seed=int(fl('seed')) if q.get('seed') else None)
-            out += B.team_lines(tp, foes)
+        # (each follower's order - or marker - kept for its next beat, advice only: before the order| lines, so a play
+        # held back - ranked on too few rollouts, party.py ORDER_MIN_N: told so, not sent as its card - isn't logged as
+        # told; one plan_team had no time for: a 'notime' marker, not 'noplay')
+        held, few_note = (), None
+        if hands_party and P is not None:
+            few = P.set_orders(tp['orders'] if tp else [], used, [f.name for f in foes], prnd,
+                               unplanned=tp.get('unplanned') if tp else None)
+            if few and isinstance(few, list):
+                held = {x[0] for x in few if isinstance(x, tuple)}
+                few_note = 'teamnote|' + mob_cell('not sent - too few rollouts to go by: %s' % ', '.join(
+                    str(x[1] if isinstance(x, tuple) else x) for x in few))
+        if teamplan:
+            out += B.team_lines(tp, foes, held)
         if hands_party:
-            # (why a mate's hand wasn't used; each follower's order - or marker - kept for its next beat: advice only)
+            # (why a mate's hand wasn't used)
             out += ['teamnote|' + mob_cell(n) for n in party_notes]
-            if P is not None:
-                P.set_orders(tp['orders'] if tp else [], used, [f.name for f in foes], prnd)
+            if few_note:
+                out.append(few_note)
         for k, f in enumerate(foes):
             out.append('|'.join(['foe', str(k), mob_cell(f.name), mob_cell(fhp[k]), str(f.maxhp), '1' if f.boss else '0',
                                  plate_x(plates[k]) if plates[k] else '']))

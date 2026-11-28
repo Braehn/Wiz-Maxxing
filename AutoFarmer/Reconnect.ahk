@@ -475,9 +475,31 @@ RcLogLine(logLine)
 			if (RcOtherClients())
 				{
 				RcLoginMem(&rcBoxWhy, &rcBoxSeen, , , &rcBoxMemOk, &rcBoxUp)
-				if (rcBoxMemOk && !rcBoxUp)
+				;(the memory read only the game being logged in's when the client picked is it - Carry.ahk GamePid, RcPid: with
+				;none picked the helper reads the foreground client's, with another picked that one's - so its answer, box or
+				;none, no more this game's than the screen's is then: RcBoxOnGame's own rule, left to RcLoginStep below.
+				;2026-11-28 re-check)
+				rcBoxPinned := RcPid && GamePid() = RcPid
+				if (rcBoxPinned && rcBoxMemOk && !rcBoxUp)
 					{
 					RcLogMsg("(a game message while logging in, but not over this game's login box - another Wizard101's: `"" boxMsg "`")")
+					return
+					}
+				;(the game's memory not read - the helper off, an older one, its GUI root not the shape of the game area: the box's
+				;own words looked for on this game's window instead, RcBoxOnGame - the log says nothing of which client wrote a
+				;line. Not there - the other's, or this game behind another window: not taken as the login's answer, left to
+				;RcLoginStep - "Invalid" read off this game's screen, a minute with no answer closing it. 2026-11-28 re-check:
+				;with the helper off the other's "disconnected due to inactivity" still closed the game being logged in)
+				;(the servers down for maintenance said, though, still taken - the login's fault or not, whichever client's box
+				;it is the servers are down for both: RcMaintAt set, so the minute RcLoginStep waits out doesn't count towards
+				;the 4 tries - RcStep - but no RcFail on a box maybe not this game's. "Shutdown|maintenance" only - "try again
+				;later" ends other boxes in the world too. 2026-11-28 review: OCR missing this game's own maintenance box, the
+				;4-try stop after 10 minutes where it used to wait out the maintenance)
+				if ((!rcBoxMemOk || !rcBoxPinned) && !RcBoxOnGame(boxMsg))
+					{
+					if (RegExMatch(boxKey "|" boxMsg, "i)Shutdown|maintenance"))
+						RcMaintAt := RcMaintAt ? RcMaintAt : A_TickCount
+					RcLogMsg("(a game message while logging in, not seen on this game's window - another Wizard101's, perhaps: `"" boxMsg "`" - " rcBoxWhy (RcMaintAt ? " - the servers taken as down for maintenance" : "") ")")
 					return
 					}
 				}
@@ -1638,6 +1660,44 @@ RcOtherClients()
 			return 1
 		}
 	return 0
+	}
+
+;1 a game message box (msg: its words, as the game's log has them) is up on this game's window - not another Wizard101's
+;beside it, both writing the one log (RcOtherClients) - when the game's memory can't say (RcLoginMem memOk 0): any of its
+;three longest words (5 letters or more) read by OCR in the middle of this game's window, on it and not on a window over it
+;(RcFindWord). Not the login box's own words - "Password", "Account" are on its labels, under any box. 0 none of them read
+;there (another's box, this game behind another window, OCR not working), or no such word in it. 0 too when no client's
+;picked to be this game - Carry.ahk GamePid 0 (no Alt+M, carry mode off - as a restart of carry's main leaves it) - or the
+;picked one isn't the game being logged in (RcPid: the picked one gone, RcOwnGame): GameWT is then any Wizard101's window,
+;the topmost - the other's box read on the other's window and passed (2026-11-28 review), its RcFail closing that one -
+;RcCloseGame's GameWT the same window. RcPid itself no proof then: GameRunning's any Wizard101 (ReconnectCheck) may be the
+;other's. So left to RcLoginStep - a minute with no answer
+RcBoxOnGame(msg)
+	{
+	if (!RcPid || GamePid() != RcPid)
+		return 0
+	rcSeen := Map(), rcLines := "", rcPos := 1
+	while (rcAt := RegExMatch(msg, "[A-Za-z]{5,}", &rcM, rcPos))
+		{
+		rcPos := rcAt + rcM.Len
+		rcWord := StrLower(rcM[0])
+		if (rcSeen.Has(rcWord) || RegExMatch(rcWord, "^(account|password|username|login|logging|remember|create|forgot|upgrade)$"))
+			continue
+		rcSeen[rcWord] := 1
+		rcLines .= (rcLines = "" ? "" : "`n") StrLen(rcWord) "`t" rcWord
+		}
+	if (rcLines = "")
+		return 0
+	rcPat := ""
+	Loop Parse, Sort(rcLines, "N R"), "`n"
+		{
+		if (A_Index > 3)
+			break
+		rcPat .= (rcPat = "" ? "" : "|") SubStr(A_LoopField, InStr(A_LoopField, "`t") + 1)
+		}
+	if (V1IsFunc("UpdateGameRect"))
+		UpdateGameRect.Call()
+	return IsObject(RcFindWord("i)^\W*(" rcPat ")\W*$", "box")) ? 1 : 0
 	}
 
 ;Clicks at a screen point in the game, leaving it in the background: mouse messages straight to its

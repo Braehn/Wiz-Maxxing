@@ -914,16 +914,21 @@ class _Attached:
         yaw = (yaw + math.pi) % (2 * math.pi) - math.pi
         return {"pos": (x, y, z), "yaw": yaw, "source": src}, ""
 
-    def player_gid(self, gc):
-        """the wizard's own global id - the object the camera follows (player()'s), its +0x48 - or None (a duel circle's
-        participant whose owner it is: his own battle)"""
+    def player_obj(self, gc):
+        """the wizard's own ClientObject - the one the camera follows (player()'s, found by type names, not by DATA's
+        CoreObject offsets) - or 0"""
         is_cam = lambda n: n == "ElasticCamController"
         cam = self._member("gc_elastic_cam", gc,
                            lambda obj, size: self._scan_typed(obj, size, is_cam), 0x30000,
                            lambda obj, off: self._typed(obj, off, is_cam))
         if not cam:
-            return None
-        co = self._member("cam_attached_object", cam, self._scan_objects, 0x400, self._object_at)
+            return 0
+        return self._member("cam_attached_object", cam, self._scan_objects, 0x400, self._object_at) or 0
+
+    def player_gid(self, gc):
+        """the wizard's own global id - the object the camera follows (player()'s), its +0x48 - or None (a duel circle's
+        participant whose owner it is: his own battle)"""
+        co = self.player_obj(gc)
         return (self.p.u64(co + DATA["co_gid"]) or None) if co else None
 
     def zone_ptr(self, gc):
@@ -993,11 +998,13 @@ class _Attached:
             out[k] = v[0] if len(v) == 1 else v
         return out
 
-    def quest(self, gc_zone, want_path):
+    def quest(self, gc_zone, want_path, window_name=None):
         """{enabled, quest, goalid, goal, hops, target, dist, path, thread_zone} (each None when it can't be
-        read for sure) or None, why"""
+        read for sure) or None, why. window_name: where this build keeps a window's name (Window.m_sName as the game's
+        reflection registers it - the hand's reader's, NavMem.read) - the HUD and its QuestHelperHud checked by it;
+        None: DATA's +0x50 (the hand's reader not made yet)"""
         p, o = self.p, self.o
-        wn, tn = DATA["window_name"], DATA["thread_name"]
+        wn, tn = (window_name if window_name else DATA["window_name"]), DATA["thread_name"]
         hud = 0
         if o["gm"] is not None:
             rva, off = o["gm"]
@@ -1308,8 +1315,15 @@ class NavMem:
             if st is None:
                 return None, why
             with self.lock:
-                r = self._read(st, path)
+                # (the HUD's and the quest helper's names where this build's reflection puts Window.m_sName - the hand's
+                # reader read it; till that's made, DATA's +0x50)
+                hm = self._hand
+                r = self._read(st, path, self._window_name(st))
                 r["noplace_s"] = self._np_hold.update((r.get("quest"), r.get("goalid")), r.get("noplace"))
+            if hm is None and str(r.get("why_quest") or "").startswith(("no HUD", "no quest helper on the HUD")):
+                # (no HUD by DATA's +0x50 - the login screen, or a build that moved Window.m_sName: the hand's reader made
+                # in its thread - not waited for - so the next reads check the names where reflection says they are)
+                self._hand_reader(st, 0)
             note = (r.get("why_player") or "") + " / " + (r.get("why_quest") or "")
             if note != self._last_why:
                 self._last_why = note
@@ -1319,8 +1333,20 @@ class NavMem:
         except Exception as e:  # noqa: BLE001 - never into the server
             return None, "reading the game failed (%r)" % (e,)
 
+    def _window_name(self, st):
+        """(under the lock) where this build keeps a window's name - Window.m_sName as the game's reflection registers it,
+        read by the hand's reader of game st - or None (no such reader yet, or of a game gone: DATA's +0x50). read(),
+        goal() and quests() all check the HUD's and the quest helper's names by it - one HUD, one quest and goal's ids"""
+        hm = self._hand
+        if hm is None or hm.st is not st:
+            return None
+        try:
+            return hm.off("Window", "m_sName")
+        except Exception:  # noqa: BLE001 - DATA's
+            return None
+
     @staticmethod
-    def _read(st, path):
+    def _read(st, path, window_name=None):
         r = dict.fromkeys(("zone", "pos", "yaw", "source", "enabled", "quest", "goalid", "goal", "hops",
                            "target", "dist", "path", "thread_zone", "noplace", "noplace_s", "why_player", "why_quest"))
         try:
@@ -1342,7 +1368,7 @@ class NavMem:
         except ReadError as e:
             r["why_player"] = "player: %s" % e
         try:
-            q, r["why_quest"] = st.quest(r["zone"], path)
+            q, r["why_quest"] = st.quest(r["zone"], path, window_name) if window_name else st.quest(r["zone"], path)
             if q:
                 r.update(q)
         except ReadError as e:
@@ -1450,6 +1476,21 @@ class NavMem:
         with self.lock:
             self._hand = hm
 
+    def _game(self):
+        """(under the lock) the game the readers are made on now: the full attach, else the one opened for the cards and
+        the windows alone (_cards_light) - a reader whose st isn't it is of a game gone"""
+        return self.st if self.st is not None else self._light
+
+    def _ensure_light(self, wait):
+        """_ensure's game, or - when navmem couldn't attach for a signature the walker needs (GameClient: neither ZONE nor
+        GAMECLIENT in this build) - the game opened for the cards and the windows alone (_cards_light: handmem.LightAttach,
+        its module, type names and GUI manager statics): what the hand's reader is built on, so the GUI's windows (the
+        login box, a message box, the HUD) and the root's size still answer. (st, "") or (None, why)"""
+        st, why = self._ensure(wait)
+        if st is None:
+            st, why = self._cards_light(why)
+        return st, why
+
     def _cards_light(self, why):
         """(the game opened for the cards alone, "") when navmem couldn't attach for a signature the walker needs (that
         won't change while it runs), else (None, why)"""
@@ -1475,7 +1516,7 @@ class NavMem:
         with self.lock:
             if self._light is None:
                 self._light = lt
-                self.log("navmem: the game opened for the cards alone (%s)" % why)
+                self.log("navmem: the game opened for the cards and the game's windows alone (%s)" % why)
             else:
                 lt.close()
             return self._light, ""
@@ -1502,7 +1543,8 @@ class NavMem:
                 if self.st is not st:
                     return None, "the game changed"
                 if r is None:
-                    r = self._read(st, False)
+                    wn = self._window_name(st)
+                    r = self._read(st, False, wn) if wn else self._read(st, False)
                 snap = qm.snapshot((r.get("quest"), r.get("goalid")))
             g = qm.resolve(snap, block=wait > 0)
             if not g.get("text"):
@@ -1572,7 +1614,8 @@ class NavMem:
             with self.lock:
                 if self.st is not st:
                     return None, "the game changed"
-                r = self._read(st, False)
+                wn = self._window_name(st)          # (read()'s: the same HUD, the same ids)
+                r = self._read(st, False, wn) if wn else self._read(st, False)
                 snap = qm.snapshot((r.get("quest"), r.get("goalid")))
                 ids, why = qm.quest_ids()
             if ids is None:
@@ -1767,16 +1810,17 @@ class NavMem:
         """((w, h), why): the game's GUI root's size in GUI units - handmem's root (WorldView: the whole client), its
         m_Window - read now; the client's pixels over it are the GUI's scale (1827 x 1027 at 2560x1440 borderless, UI
         1.144: 1.4012 px a unit - castmem's POSITIONS.md). None and why when it can't be read (no game, the hand's reader
-        being made, no HUD yet - the login screen). Never raises"""
+        being made, no HUD yet - the login screen). Also when the GameClient signature isn't in this build (_ensure_light:
+        the game opened for the cards and windows alone). Never raises"""
         try:
-            st, why = self._ensure(wait)
+            st, why = self._ensure_light(wait)
             if st is None:
                 return None, why
             hm, why = self._hand_reader(st, wait)
             if hm is None:
                 return None, why
             with self.lock:
-                if self.st is not st or hm.st is not st:
+                if self._game() is not st or hm.st is not st:
                     return None, "the game changed"
                 root = hm.root()
                 r = hm.rect(root) if root else None
@@ -1913,8 +1957,10 @@ class NavMem:
 
     def _bag_readers(self, wait):
         """(game, backpack reader, hand reader, "") - the hand's for the GUI's root and the template map - or (None, None,
-        None, why)"""
-        st, why = self._ensure(wait)
+        None, why). The game: the full attach, else the one opened for the cards and windows alone (_ensure_light - the
+        GameClient signature not in this build): the windows by name read on it; the backpack says it has no GameClient
+        (the wizard's object is found through it)"""
+        st, why = self._ensure_light(wait)
         if st is None:
             return None, None, None, why
         bm, why = self._bag_reader(st, wait)
@@ -1936,7 +1982,7 @@ class NavMem:
             if st is None:
                 return None, why
             with self.lock:
-                if self.st is not st or hm.st is not st or bm.st is not st:
+                if self._game() is not st or hm.st is not st or bm.st is not st:
                     return None, "the game changed"
                 return bm.bag(hm)
         except Exception as e:  # noqa: BLE001 - never into the server
@@ -1953,7 +1999,7 @@ class NavMem:
             if st is None:
                 return None, why
             with self.lock:
-                if self.st is not st or hm.st is not st or bm.st is not st:
+                if self._game() is not st or hm.st is not st or bm.st is not st:
                     return None, "the game changed"
                 g, why = bm.gui(hm, paths)
             return bagmem.finish_gui(g, hm.lang_text), why
@@ -2569,6 +2615,24 @@ class NavMem:
             want.append(key)
         return t or ""
 
+    def _me_unfound(self, st, gc, in_zone_s):
+        """(the objects thread, a full look that found no live object among few places holding the zone's pointer) the
+        wizard's own ClientObject - the camera's, found by type names (player_obj) - is there, OBJ_SETTLE s or more into
+        the zone (not mid-arrival): it should have been among them, so DATA's CoreObject offsets don't fit this build.
+        False when it can't be told. Never raises"""
+        if in_zone_s < OBJ_SETTLE:
+            return False
+        try:
+            find = getattr(st, "player_obj", None)
+            if find is None or not ptr_ok(gc):
+                return False
+            with self.lock:
+                if self.st is not st:
+                    return False
+                return bool(find(gc))
+        except Exception:  # noqa: BLE001 - not known
+            return False
+
     def _set_objs(self, cz, objs, why, items=None, blockers=None, duels=None):
         with self.lock:
             self._obj_cz, self._objs, self._obj_why, self._items = cz, objs, why, items or {}
@@ -2688,18 +2752,26 @@ class NavMem:
                         duels = self._duel_look(st, cands) if cands else {}
                     except Exception:  # noqa: BLE001 - none: as before
                         duels = {}
-                    self._set_objs(cz, objs, "", items, doors, duels)
                     if full and live:
                         self._obj_layout_why, self._obj_layout_n = "", 0
-                    elif full and len(found) >= OBJ_LAYOUT_HITS:
+                    elif full and (len(found) >= OBJ_LAYOUT_HITS or self._me_unfound(st, gc, t0 - zone_from)):
+                        # (many places hold the zone's pointer, none a live object - or few, and the wizard's own object
+                        # - the camera's, found by type names - stands in the zone while none of them is it: a small
+                        # zone's layout moved too)
                         self._obj_layout_n += 1
                     if full and not live and self._obj_layout_n >= 2:
                         self._obj_layout_why = ("the zone's objects don't read in this build: %d places hold the zone's "
                                                 "pointer, not one a live object - not even the wizard's (DATA's CoreObject "
-                                                "offsets moved?) - mobs, things and doors read as none" % len(found))
+                                                "offsets moved?) - mobs, things and doors can't be read" % len(found))
                         if self._obj_layout_said != zone:
                             self._obj_layout_said = zone
                             self.log("navmem: " + self._obj_layout_why)
+                    # (none live with the layout known moved: published as why - /mobs then answers "can't read the
+                    # mobs", not an empty zone the walker, the goal's mobs and duelavoid would take as safe)
+                    if live or not self._obj_layout_why:
+                        self._set_objs(cz, objs, "", items, doors, duels)
+                    else:
+                        self._set_objs(cz, {}, self._obj_layout_why, items, doors, duels)
                     if full:
                         with self.lock:
                             if self._obj_zone_name == zone[1]:

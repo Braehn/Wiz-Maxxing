@@ -976,7 +976,10 @@ def nav_tree(nm, under=None, shown_only=True, depth=None, wait=0.3):
         if st is None:
             return None, why
         with nm.lock:
-            if nm.st is not st or hm.st is not st or bm.st is not st:
+            # (the game the readers are made on - the full attach, else the cards' and windows' light one when this build
+            # has no GameClient signature: NavMem._game; a NavMem without it - a test's - its st)
+            game = nm._game() if hasattr(nm, "_game") else nm.st
+            if game is not st or hm.st is not st or bm.st is not st:
                 return None, "the game changed"
             t, why = bm.tree(hm, under, shown_only, depth)
         return finish_tree(t, hm.lang_text), why

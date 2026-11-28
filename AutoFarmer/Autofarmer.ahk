@@ -1251,6 +1251,14 @@ ClickAt(x, y, after := 0)
 	;a round under way when Alt+F4 or its X sent it there, from another thread, too)
 	if (GameInTray)
 		return
+	;(a round's cast you took over in the middle of - your keys or mouse, F6: your pointer left where it is, nothing clicked -
+	;RoundYield)
+	if (RoundYield("a click"))
+		return
+	;(another program's window over Wizard101 where it's to click - GameUnderMouse at x, y: your pointer not moved over it,
+	;nothing clicked - looked at again below once it's there, the waits between)
+	if (x != "" && y != "" && !GameUnderMouse("a click", x, y))
+		return
 	;(not in a battle round: the mouse goes back where it was after the click - mousereturn)
 	ownGrab := MouseGrab()
 	;(your mouse locked meanwhile - a battle round has it locked already: Settings.ahk MouseLockOn)
@@ -1264,8 +1272,8 @@ ClickAt(x, y, after := 0)
 		Sleep(clickExtra)
 		}
 	;(another program's window over Wizard101 where it clicks - Alt+Tab'd to during a round's waits, the dashboard on top:
-	;not clicked, a battle's round left - GameUnderMouse)
-	if (GameInTray || GameUnderMouse("a click"))
+	;not clicked, a battle's round left - GameUnderMouse; and you at the keys or mouse during its waits - RoundYield)
+	if (!RoundYield("a click") && (GameInTray || GameUnderMouse("a click")))
 		{
 		;(gone to the tray during the waits: not clicked)
 		if (!GameInTray)
@@ -1288,13 +1296,26 @@ ClickAt(x, y, after := 0)
 ;round goes on with its other clicks - one that lands may still take it - and its end looks whether its Pass button's
 ;still up: then it's left (RoundLeft: seen again, played again - not counted as a new round), else counted as ever (not
 ;left here: the next new round read as this one still up - its count, the aura's rounds, the discards stuck). A game
-;behind other windows but showing where it clicks is clicked as ever (a first click on it brings it forward)
-GameUnderMouse(what := "a click")
+;behind other windows but showing where it clicks is clicked as ever (a first click on it brings it forward). atX, atY:
+;the window at that screen point instead of under the pointer - looked at before the pointer's moved there (ClickAt,
+;TargetClick, the discards): another window there, the pointer's not glided over it at all (its hover effects raised)
+;only for the click to be refused once it's arrived (2026-11-28 re-check x-usersafety-3)
+GameUnderMouse(what := "a click", atX := "", atY := "")
 	{
 	static saidAt := 0
 	global RoundRefused ; (v1 globals it sets)
 	gumWin := 0, gumClass := "", gumExe := "", gumPid := 0, gumWant := GamePid()
-	try MouseGetPos(, , &gumWin)
+	;(the top window at the point, as MouseGetPos reads it under the pointer - Reconnect.ahk RcOnGame's WindowFromPoint:
+	;the overlay's click-through windows passed by. Braced: a v2 Else under a one-line try is the try's own - it'd bind
+	;there, not to the if)
+	if (atX != "" && atY != "")
+		{
+		try gumWin := DllCall("GetAncestor", "Ptr", DllCall("WindowFromPoint", "Int64", (Round(atY) << 32) | (Round(atX) & 0xFFFFFFFF), "Ptr"), "UInt", 2, "Ptr")
+		}
+	else
+		{
+		try MouseGetPos(, , &gumWin)
+		}
 	try gumClass := WinGetClass("ahk_id " gumWin)
 	if (gumWin && gumClass = GameClass)
 		try gumExe := WinGetProcessName("ahk_id " gumWin), gumPid := WinGetPID("ahk_id " gumWin)
@@ -1308,10 +1329,44 @@ GameUnderMouse(what := "a click")
 		saidAt := A_TickCount
 		if (gumWin && gumExe = "")
 			try gumExe := WinGetProcessName("ahk_id " gumWin)
-		DebugLog("  " what " not clicked - " (!gumWin ? "no window under the pointer (the screen locked?)" : (gumClass = GameClass && gumExe = GameExe) ? "another Wizard101 client's window is there"
+		DebugLog("  " what " not clicked - " (!gumWin ? "no window " (atX != "" && atY != "" ? "there" : "under the pointer") " (the screen locked?)" : (gumClass = GameClass && gumExe = GameExe) ? "another Wizard101 client's window is there"
 			: "another window is over Wizard101 there (" (gumExe != "" ? gumExe : "?") ")") (inbattle == 1 ? " - the round looked at again at its end" : ""))
 		}
 	return false
+	}
+
+;You took over in the middle of a round's cast - a card clicked, its target or the next card still to come (UseHit's
+;enchant, card, BoostSettle's wait, the card again, HitTarget's plate; a blade or a trap, then the hit): the rest of the
+;round's clicks not made, the round left to you (RoundLeft: seen again once you've stopped, played again - not counted as a
+;new round), a card it had picked yours to finish or put back. By the main loop's own rule - PlayerActing: "Wait while I
+;play" on, a key, click or move of yours in the last handsoff seconds; the bot's own input, its own hotkeys and what the
+;mouse lock swallowed never count - and F6 (the bot off). Before, PlayerActing was looked at only before the cast began
+;(the wait before the round, "you're playing - leaving this round to you" after the hand's look): a key of yours in
+;BoostSettle's 1.5 s still had the card and its target clicked under you (2026-11-27 review x-usersafety-3). Only while a
+;round the bot plays is under way (RoundCasting - RoundStart to EndRound): out of one, the clicks that ask have their own
+;checks, and a menu's are yours. True: not to be clicked (what: the click's, for the log - said once, as the round's left)
+RoundYield(what)
+	{
+	global RoundLeft, PlayerTookRound ; (v1 globals it sets)
+	global RoundCasting ; (read: BattleLoop's RoundStart sets it, its EndRound and TestRound clear it)
+	if (!RoundCasting)
+		return false
+	if (RoundLeft)
+		return true
+	if (BotOn && !PlayerActing())
+		return false
+	RoundLeft := 1
+	if (!BotOn)
+		DebugLog("  bot off (" HkText("bot") ") in the middle of the round's cast - " what " not clicked, nor the round's others: the round left")
+	else
+		{
+		DebugLog("  you're playing - in the middle of the round's cast: " what " not clicked, nor the round's others - the round left to you (a card picked is yours to finish)")
+		;(your mouse let go now, not at the round's end - as the main loop's "you're playing": Settings.ahk MouseLockRelease)
+		MouseLockRelease("you're playing")
+		if (!PlayerTookRound)
+			PlayerTookRound := 1, DebugLog("  (no kill check till this battle ends - the bot can't know which blades and traps you use)")
+		}
+	return true
 	}
 
 ;Is the game's own window what shows at its middle, where a round's Pass and cards are - not another program over it
@@ -1391,6 +1446,9 @@ CenterMouse()
 	if (GameInTray)
 		return
 	UpdateGameRect()
+	;(a round's cast you took over in the middle of: your pointer left where it is - RoundYield)
+	if (RoundYield("the mouse's move off the cards"))
+		return
 	MouseLockRenew()
 	MouseMove(ScreenX, ScreenY + Px(100), MouseSpeedNow())
 	MouseLockMoved()
@@ -2612,6 +2670,10 @@ UseHeal(title, &card, dir, tx := "", ty := "")
 		return false
 		}
 	ClickAt(foundX, foundY, 300)
+	;(not clicked - you took over in the middle of it, the round's left to you: RoundYield - its Pass button still up isn't
+	;"it asks who": nothing learned, no "not enough pips" - as CastLearnedHit)
+	if (RoundLeft)
+		return false
 	if (tx = "")
 		ClickAt(playerX, playerY)
 	else if (Stats[dir "." title "target"] = 2)
@@ -2640,6 +2702,9 @@ UseHeal(title, &card, dir, tx := "", ty := "")
 		TargetClick(tx, ty)
 		DebugLog("  " title ": the ally's plate clicked at " tx - GameLeft "," ty - GameTop)
 		}
+	;(its plate's click - yours, or the ally's - not made for the same: the card's left picked for you, not discarded)
+	if (RoundLeft)
+		return false
 	;(a heal: the blades and traps out stay - the kill check still counts them)
 	return CastResult(title, &card, dir, 0, false)
 	}
@@ -2694,7 +2759,7 @@ HitTarget(title, dir, force := 0, dmg := "")
 		;not the one the plan picked: the card's left as it is, the round's end looks whether it went - EndRound)
 		if (TargetClickCovered)
 			{
-			DebugLog("  " title ": " pick " not clicked as the target - another window over Wizard101 at its plate: the card's left picked")
+			DebugLog("  " title ": " pick " not clicked as the target - " (RoundLeft ? "the round's left to you" : "another window over Wizard101 at its plate") ": the card's left picked")
 			return
 			}
 		;(its plate not clickable - the Crown shop's corner, TargetClickSpot: another enemy's instead, the one the hit does the
@@ -2727,7 +2792,7 @@ HitTarget(title, dir, force := 0, dmg := "")
 		else if (!TargetClickCovered && TargetClick(tx, ty, tbox))
 			DebugLog("  " title ": the target click didn't take - its health line not clickable (the Crown shop's corner), clicked the plate again at " tx - GameLeft "," ty - GameTop)
 		else
-			DebugLog("  " title ": the target click didn't take - not clicked again (" (TargetClickCovered ? "another window over Wizard101 at its plate" : "the Crown shop's corner") ") - the card may be left picked")
+			DebugLog("  " title ": the target click didn't take - not clicked again (" (!TargetClickCovered ? "the Crown shop's corner" : RoundLeft ? "the round's left to you" : "another window over Wizard101 at its plate") ") - the card may be left picked")
 		}
 	}
 
@@ -2782,7 +2847,8 @@ TargetClickSpot(&x, &y, box, &why)
 	tsKeep := (TargetSpotKeep != "" && TargetSpotKeep = x "," y "," TargetCrownAt && IsObject(TargetCrownG))
 	TargetSpotKeep := ""
 	tsG := (TargetCrownAt && (tsKeep || A_TickCount - TargetCrownAt < 1500)) ? TargetCrownG : TargetCrownRead()
-	tsFound := 0, tsUp := 0, tsOdd := 0, tsR := "", tsB := ""
+	;(tsEarn: EARN CROWNS - the one that reaches into the strip - read: hidden, or shown with its place)
+	tsFound := 0, tsUp := 0, tsOdd := 0, tsR := "", tsB := "", tsEarn := 0, tsSeen := ""
 	if (IsObject(tsG))
 		for tsP in tsPaths
 			{
@@ -2791,13 +2857,19 @@ TargetClickSpot(&x, &y, box, &why)
 				continue
 			tsFound += 1
 			if (!tsW.shown)
+				{
+				if (tsP = tsPaths[3])
+					tsEarn := 1
 				continue
+				}
 			tsUp += 1
 			if (tsW.l = "" || tsW.t = "" || tsW.r = "" || tsW.b = "" || tsW.r <= tsW.l || tsW.b <= tsW.t)
 				{
 				tsOdd += 1
 				continue
 				}
+			if (tsP = tsPaths[3])
+				tsEarn := 1
 			QsPx(tsW.r, tsW.b, tsW.r, tsW.b, tsG.rootW, tsG.rootH, &tsWR, &tsWB)
 			if (tsR = "" || tsWR > tsR)
 				tsR := tsWR
@@ -2809,6 +2881,19 @@ TargetClickSpot(&x, &y, box, &why)
 	;the game's memory has shown at the click is there whether or not the others were found, a patch renaming one, say)
 	if (!tsCorner)
 		{
+		;(EARN CROWNS not read - nothing read at all: dual mode, navmem off, the helper off, warming up or busy; or its window
+		;not found: what the screen shows there instead - its words by OCR, TargetCrownOcr. Before, the click went through
+		;with no Crown check at all - navmem off with memclicks plates, say (2026-11-27 review gap4-7). None read there, or the
+		;OCR couldn't run: clicked as before - enemy 1's plate by the corner (157,60 at UI 0.856) is never held up for want of a
+		;read, only for the Crown button's own words at it)
+		if (!tsEarn && TargetCrownOcr(&tsOR, &tsOB, &tsSeen))
+			{
+			tsUp += 1
+			if (tsR = "" || tsOR > tsR)
+				tsR := tsOR
+			if (tsB = "" || tsOB > tsB)
+				tsB := tsOB
+			}
 		if (!tsUp || tsR = "" || x > tsR + Px(12) || y > tsB + Px(12))
 			return true
 		}
@@ -2835,6 +2920,8 @@ TargetClickSpot(&x, &y, box, &why)
 		;(the shown ones that were read cleared too - EARN CROWNS reaches past the corner)
 		if (tsR != "")
 			tsClear := Max(tsClear, tsR + Px(12) + 1), tsOn .= " - one up to " tsR - GameLeft "," tsB - GameTop
+		if (tsSeen != "")
+			tsOn .= " (" tsSeen " on the screen there - OCR)"
 		}
 	if (IsObject(box) && box.x1 != "" && box.x2 != "" && box.y1 != "" && box.y2 != "" && y >= box.y1 && y <= box.y2)
 		{
@@ -2879,6 +2966,42 @@ TargetCrownWarm()
 	TargetCrownRead()
 	}
 
+;EARN CROWNS (or UPGRADE NOW, SHOP) on the screen at the game's top left, by its words - Windows' own OCR (Ocr.ahk OcrRect:
+;no helper, no game memory; KillCalc.ahk's plate read leaves these same words out as no enemy's): TargetClickSpot's look in
+;the strip right of the corner when the game's memory didn't read EARN CROWNS. True: one's there - r the furthest right of
+;its words, b the buttons' bottom (Px(98): 80 of the game's GUI px, 84 on a 1920x1080 game at UI 0.856 - TargetClickSpot's
+;HUDWindow.gui read; its words' own bottom if lower), seen: the words read. False: none read, or the OCR couldn't run - the
+;click as before. Kept 2 s for the same window place: a card's TargetSpotOk and its target click one look, not an OCR each.
+;ErrorLevel as it was (OcrRect sets it)
+TargetCrownOcr(&r, &b, &seen)
+	{
+	global ErrorLevel
+	static tcoAt := 0, tcoKey := "", tcoR := "", tcoB := "", tcoSeen := ""
+	tcoNow := GameLeft "," GameTop "," GameW "x" GameH
+	if (!tcoAt || A_TickCount - tcoAt > 2000 || tcoKey != tcoNow)
+		{
+		tcoEl := ErrorLevel, tcoR := "", tcoB := "", tcoSeen := "", tcoLines := ""
+		OcrRect(Round(GameLeft), Round(GameTop), Px(300), Px(130), "en", 2, &tcoLines)
+		if (!ErrorLevel && IsObject(tcoLines))
+			for tcoL in tcoLines
+				for tcoW in tcoL.words
+					{
+					if (!RegExMatch(tcoW.text, "i)^\W*(EARN|CR[O0]WNS|UPGRADE|SHOP)\W*$"))
+						continue
+					if (tcoR = "" || tcoW.x + tcoW.w > tcoR)
+						tcoR := tcoW.x + tcoW.w
+					if (tcoB = "" || tcoW.y + tcoW.h > tcoB)
+						tcoB := tcoW.y + tcoW.h
+					tcoSeen .= (tcoSeen = "" ? "" : " ") StrUpper(RegExReplace(tcoW.text, "\W"))
+					}
+		if (tcoR != "")
+			tcoB := Max(tcoB, GameTop + Px(98))
+		tcoAt := A_TickCount, tcoKey := tcoNow, ErrorLevel := tcoEl
+		}
+	r := tcoR, b := tcoB, seen := tcoSeen
+	return tcoR != ""
+	}
+
 ;A target clicked: the mouse there, a moment on it (the game takes a nameplate click better hovered), the click;
 ;the mouse back where it was afterwards (MouseGrab: mousereturn). box: the plate's ({x1, y1, x2, y2}, "" not known) - where
 ;a click in the Crown shop's corner may move to (TargetClickSpot). 0: not clicked - TargetClickCovered 1 when for another
@@ -2890,6 +3013,13 @@ TargetClick(x, y, box := "")
 		return 0
 	global TargetClickCovered ; (v1 globals it sets)
 	TargetClickCovered := 0
+	;(a round's cast you took over in the middle of - your keys or mouse, F6: not clicked, your pointer left where it is, 0 -
+	;and no other enemy's put on for it, as for a window over the plate - RoundYield)
+	if (RoundYield("a target click"))
+		{
+		TargetClickCovered := 1
+		return 0
+		}
 	;(never on the Crown shop's button - SHOP and EARN CROWNS at its top left: in the corner kept clear for it, only where
 	;the game's memory has the button well away, or moved along its plate - box - out of the corner: TargetClickSpot)
 	tcX := x, tcY := y
@@ -2900,6 +3030,13 @@ TargetClick(x, y, box := "")
 		}
 	if (tcWhy != "")
 		DebugLog("  a target click at " tcX - GameLeft "," tcY - GameTop " in the Crown shop's corner: " tcWhy)
+	;(another program's window over Wizard101 at the plate - GameUnderMouse at x, y: your pointer not moved over it, 0 - as
+	;ClickAt)
+	if (!GameUnderMouse("a target click", x, y))
+		{
+		TargetClickCovered := 1
+		return 0
+		}
 	ownGrab := MouseGrab()
 	;(your mouse locked meanwhile - Settings.ahk MouseLockOn)
 	MouseLockOn("click")
@@ -2908,8 +3045,9 @@ TargetClick(x, y, box := "")
 	;MouseLockRenew)
 	MouseLockRenew()
 	Sleep(Max(150, Stats.Has("clickwait") ? Stats["clickwait"] : 40))
-	;(another program's window over Wizard101 at the plate - GameUnderMouse: not clicked, 0 - as ClickAt)
-	tcOn := (GameInTray || GameUnderMouse("a target click"))
+	;(another program's window over Wizard101 at the plate - GameUnderMouse: not clicked, 0 - as ClickAt; you at the keys or
+	;mouse during the wait - RoundYield: the same)
+	tcOn := (!RoundYield("a target click") && (GameInTray || GameUnderMouse("a target click")))
 	if (tcOn)
 		{
 		;(gone to the tray during the wait: not clicked)
@@ -3666,6 +3804,93 @@ CommandPass()
 		}
 	}
 	
+;A chat command's word found in the chat box (command mode - CommandWalk's walk.png, CommandEnter's enter.png, CommandPort's
+;wordport.png, CommandAfk's afk.png) only where it IS the line's message - the word the README says to send, alone: no
+;letter right before it (the space after the name's colon - not "center", "teleport") and nothing more written after it
+;on its line (the line ends there - not "walked", "walk to the...", "entered", "afk for 5"). Before, the picture matched its
+;word inside any player's line: one "walked" or "center" walked the wizard 2 s, a "teleport" teleported it (2026-11-27
+;review gap4-2). Ink: a pixel as dark as the picture's black letters by the same 120 the word is matched with - the chat's
+;light ground, matched to the picture's white by that 120, never is. Looked at across the rows every small letter fills
+;only (top, bot: those rows in the picture made at UI scale 1, h0 its height there - scaled to the picture in use): the line
+;above's tails (g, y, p) and the line below's tall letters don't reach them. A pixel or two past the picture's own edges (a
+;letter its cut left a tip of, the edge's soft pixel). A match that isn't alone: looked for again below it - a real command
+;under a "walked" line; said at most once a minute a picture. fx, fy and ErrorLevel (the return too) as V1ImageSearch's:
+;0 found, 1 not, 2 the picture couldn't be searched for
+CommandFind(pic, h0, top, bot, &fx, &fy)
+	{
+	global ErrorLevel
+	static sizes := Map(), saidAt := Map()
+	cfFile := PicPath(pic)
+	;(the picture's own size - a made set's is another than the main one's - and its word's first and last ink columns in
+	;the rows looked at: read once. afk.png and wordport.png start and end with a blank column - their word's a pixel in
+	;from the picture's edges, so the gaps either side are measured from the ink, not the edge: from the edge, "Name: afk"
+	;with the colon's 2 px space put the colon in the letter-before window - 2026-11-28 re-check)
+	if (!sizes.Has(cfFile))
+		{
+		cfW := 0, cfH := 0
+		if (!PicRead(cfFile, &cfPix, &cfW, &cfH) || !cfW || !cfH)
+			{
+			fx := "", fy := ""
+			return ErrorLevel := 2
+			}
+		cfT := Round(top * cfH / h0), cfB := Min(Round(bot * cfH / h0), cfH - 1)
+		cfInkL := "", cfInkR := ""
+		Loop cfW
+			{
+			cfCol := A_Index - 1
+			Loop (cfB - cfT + 1)
+				{
+				;(4 bytes a pixel - blue, green, red, alpha: PicScale.ahk PicRead - ink as dark as the matched black by 120)
+				cfAt := ((cfT + A_Index - 1) * cfW + cfCol) * 4
+				if (NumGet(cfPix, cfAt, "UChar") <= 120 && NumGet(cfPix, cfAt + 1, "UChar") <= 120 && NumGet(cfPix, cfAt + 2, "UChar") <= 120)
+					{
+					if (cfInkL = "")
+						cfInkL := cfCol
+					cfInkR := cfCol
+					break
+					}
+				}
+			}
+		;(no ink in those rows - never for the pictures it's given: the edges, as before)
+		if (cfInkL = "")
+			cfInkL := 0, cfInkR := cfW - 1
+		sizes[cfFile] := [cfW, cfH, cfInkL, cfInkR]
+		}
+	cfW := sizes[cfFile][1], cfH := sizes[cfFile][2], cfInkL := sizes[cfFile][3], cfInkR := sizes[cfFile][4]
+	cfT := Round(top * cfH / h0), cfB := Round(bot * cfH / h0)
+	cfX1 := Round(GameLeft), cfX2 := Round(GameLeft + GameW / 7.4)
+	cfY := Round(GameTop + GameH * 0.65), cfY2 := Round(GameTop + GameH * 0.775)
+	Loop 6
+		{
+		V1ImageSearch(&fx, &fy, cfX1, cfY, cfX2, cfY2, PicOpt(pic, 120))
+		if (ErrorLevel != 0)
+			return ErrorLevel
+		;(more after it on its line: from two pixels past its word's last ink, a gap and a letter's width on - "walked",
+		;"walk to")
+		cfAfter := V1PixelSearch(&cfIx, &cfIy, fx + cfInkR + 1 + Max(2, Px(2)), fy + cfT, fx + cfInkR + 1 + Px(12), fy + cfB, 0x000000, 120, "Fast RGB")
+		;(a letter right before it - "center": the column left of the one by its word's first ink, where a letter a pixel's
+		;gap before it ends - two at the big UI sizes; at the chat box's own left edge nothing's before it. Not wider: the
+		;name's colon is only the space after it - 3 px at UI 1, 2-3 at 0.856, 3-4 at 1.265 - further off, and a window
+		;of Px(3) took the colon's own column for a letter: the real "Name: walk" not done - 2026-11-28 re-check)
+		cfBefore := 1
+		if (fx + cfInkL - Max(2, Px(2)) >= cfX1)
+			cfBefore := V1PixelSearch(&cfIx, &cfIy, fx + cfInkL - Max(2, Px(2)), fy + cfT, fx + cfInkL - 2, fy + cfB, 0x000000, 120, "Fast RGB")
+		;(1: no ink there - a search that couldn't run, 2, isn't taken for none)
+		if (cfAfter = 1 && cfBefore = 1)
+			return ErrorLevel := 0
+		if (!saidAt.Has(pic) || A_TickCount - saidAt[pic] > 60000)
+			{
+			saidAt[pic] := A_TickCount
+			DebugLog("Command mode: " pic " matched inside a chat line that isn't the command (" (cfBefore != 1 ? "a letter right before it" : "more written after it") ") - not done (said once a minute)")
+			}
+		cfY := fy + 1
+		if (cfY + cfH > cfY2)
+			break
+		}
+	fx := "", fy := ""
+	return ErrorLevel := 1
+	}
+
 ;A chat command's word (command mode: CommandEnter's "enter", CommandWalk's "walk", CommandPort's) acted on once a
 ;chat line: found - true the first time only, not on every pass of the loop while that line still sits in the chat box
 ;(three X's, a 2 s walk, a teleport each pass till it scrolled away); not found (gone from the box) - ready for the next.
@@ -3712,7 +3937,8 @@ CommandWalk()
 	local _funcn ; (v1 passed these literals as temporaries: locals here, not globals)
 	if (commandmode == 1)
 		{
-		V1ImageSearch(&walkX, &walkY, GameLeft, GameTop + GameH * 0.65, GameLeft + GameW / 7.4, GameTop + GameH * 0.775, PicOpt("resources\walk.png", 120))
+		;(only a line that IS the command - "walk" alone, not "walked" - CommandFind)
+		CommandFind("resources\walk.png", 13, 4, 12, &walkX, &walkY)
 		;(gone from the chat box: the next line with it is a new command - CommandNew)
 		if (ErrorLevel == 1)
 			CommandNew("walk", false)
@@ -3756,7 +3982,8 @@ CommandEnter()
 	static ceSaid := ""
 	if (commandmode == 1)
 		{
-		V1ImageSearch(&enterX, &enterY, GameLeft, GameTop + GameH * 0.65, GameLeft + GameW / 7.4, GameTop + GameH * 0.775, PicOpt("resources\enter.png", 120))
+		;(only a line that IS the command - "enter" alone, not "center", "entered" - CommandFind)
+		CommandFind("resources\enter.png", 12, 3, 11, &enterX, &enterY)
 		;(gone from the chat box: the next line with it is a new command - CommandNew)
 		if (ErrorLevel == 1)
 			CommandNew("enter", false), ceSaid := ""
@@ -3811,7 +4038,8 @@ CommandAfk()
 	local _funcn ; (v1 passed these literals as temporaries: locals here, not globals)
 	if (commandmode == 1)
 		{
-		V1ImageSearch(&afkX, &afkY, GameLeft, GameTop + GameH * 0.65, GameLeft + GameW / 7.4, GameTop + GameH * 0.775, PicOpt("resources\afk.png", 120))
+		;(only a line that IS the command - "afk" alone, not "brb afk in 5" - CommandFind)
+		CommandFind("resources\afk.png", 16, 5, 13, &afkX, &afkY)
 		if (ErrorLevel == 0)
 			{
 			Respond("Okay, I'll Prevent Time Out Until Further Notice.")
@@ -3834,7 +4062,8 @@ CommandPort()
 	local _funcn ; (v1 passed these literals as temporaries: locals here, not globals)
 	if (commandmode == 1)
 		{
-		V1ImageSearch(&wordportX, &wordportY, GameLeft, GameTop + GameH * 0.65, GameLeft + GameW / 7.4, GameTop + GameH * 0.775, PicOpt("resources\wordport.png", 120))
+		;(only a line that IS the command - "port" alone, not "teleport", "portal" - CommandFind)
+		CommandFind("resources\wordport.png", 18, 4, 12, &wordportX, &wordportY)
 		;(gone from the chat box: the next line with it is a new command - CommandNew)
 		if (ErrorLevel == 1)
 			CommandNew("port", false)
@@ -4093,6 +4322,9 @@ CastLearnedHit()
 			DashCast("learned/" c.id)
 			return true
 			}
+		;(not clicked - you took over in the middle of it, the round's left to you: RoundYield - no "not enough pips" noted)
+		if (RoundLeft)
+			return false
 		LearnHitFails[c.id] := PipsNow
 		DebugLog("  learned hit " c.id " didn't cast (not enough pips?) - not tried again this battle with " PipsNow " pips or fewer")
 		CenterMouse()
@@ -4476,8 +4708,17 @@ DiscardSpent(done)
 					. dspLeft " cast" (dspLeft = 1 ? "" : "s") " left this battle - not discarded: " dspSay)
 			continue
 			}
+		;(a round's cast you took over in the middle of: your pointer left where it is, nothing discarded - RoundYield)
+		if (RoundYield("a discard"))
+			break
+		;(another program's window over Wizard101 there - GameUnderMouse at it: your pointer not moved over it - as ClickAt)
+		if (!GameInTray && !GameUnderMouse("a discard", dspAt.x, dspAt.y))
+			break
 		MoveToCard(dspAt.x, dspAt.y)
 		s(Stats.Has("clickwait") ? Stats["clickwait"] : 40)
+		;(you at the keys or mouse during the wait - RoundYield: not clicked)
+		if (RoundYield("a discard"))
+			break
 		;(another program's window over Wizard101 there - GameUnderMouse: not clicked - as ClickAt)
 		if (!GameInTray && !GameUnderMouse("a discard"))
 			break
@@ -4529,8 +4770,17 @@ DiscardCard(title, dir)
 		DebugLog("  " title " not discarded: it's a treasure card")
 		return 0
 		}
+	;(a round's cast you took over in the middle of: your pointer left where it is, nothing discarded - RoundYield)
+	if (RoundYield("a discard"))
+		return 0
+	;(another program's window over Wizard101 there - GameUnderMouse at it: your pointer not moved over it - as ClickAt)
+	if (!GameInTray && !GameUnderMouse("a discard", cardX + Px(5), cardY + Px(5)))
+		return 0
 	MoveToCard(cardX + Px(5), cardY + Px(5))
 	s(Stats.Has("clickwait") ? Stats["clickwait"] : 40)
+	;(you at the keys or mouse during the wait - RoundYield: not clicked)
+	if (RoundYield("a discard"))
+		return 0
 	;(another program's window over Wizard101 there - GameUnderMouse: not clicked - as ClickAt)
 	if (!GameInTray && !GameUnderMouse("a discard"))
 		return 0
@@ -5284,8 +5534,10 @@ global PipSaveBare := 0, PipSaveTarget := "", PipSaveLastPips := -1, PipSaveStal
 ;You're at the keyboard and mouse right now (PlayerActing): the bot waits. PlayerTookRound: you played (part
 ;of) a round of this battle - the bot's record of blades/traps may be wrong, so no kill check till it ends.
 ;RoundLeft: the bot left the round that's up to you (seeing it again isn't a new round). RoundRefused: one of this
-;round's clicks refused - another window over Wizard101 there (GameUnderMouse): its end looks whether it's still up
+;round's clicks refused - another window over Wizard101 there (GameUnderMouse): its end looks whether it's still up.
+;RoundCasting: a round's cast under way (RoundStart to EndRound) - you taking over in it stops its clicks (RoundYield)
 global PlayerActive := 0, PlayerActedAt := "", PlayerTookRound := 0, RoundLeft := 0, RoundAgain := 0, RoundRefused := 0
+global RoundCasting := 0
 ;"Play for me" (the dashboard's button - green while on -, the tray menu): every check for you off - nothing waits for you or keeps its
 ;hands off the mouse for you (UserIdle, Walker.ahk). Off at every start: the bot takes control only once you've said so
 global PlayForMe := 0
@@ -5593,6 +5845,8 @@ Loop
 	;(no round being played here: a battle round's hold on your mouse let go, however the round was left - Settings.ahk
 	;MouseLockOff)
 	MouseLockOff("round")
+	;(nor a round's cast under way - however it was left: RoundYield)
+	RoundCasting := 0
 	;(the battle recorder: the round just left - its lines and the bot's state - posted, never waited for: BattleRec.ahk)
 	BrecRoundClose()
 	;(battles only switched - Settings, the tray menu: said, and walking off - BattlesOnlyTick)
@@ -5988,6 +6242,9 @@ if (BossChoosen == 1)
 	BossX := GameLeft + Round(BossRelX * UiScale), BossY := GameTop + Round(BossRelY * UiScale)
 
 global inbattle := 1
+;(the round's cast under way from here: you at the keys or mouse, or F6, in the middle of it - its other clicks not made,
+;the round left to you: RoundYield - till EndRound)
+RoundCasting := 1
 ;(the Crown buttons' first read of the run - before a target click needs it: TargetCrownWarm)
 TargetCrownWarm()
 LearnedThisRound := 0, LastHandAnswer := "", DiscardedUnused := 0, DiscardOffCount := 0, BoostMisfitDone := 0, HandStale := 0, SpentLook := V1Obj()
@@ -6627,6 +6884,8 @@ if (feint == 1) && (TrapOn == 1) && BoostOk && Stat("usetraps") && UseTrap(&_tit
 																	}
 EndRound:
 DebugLog("Round done")
+;(its cast over - RoundYield looks no more: the clicks after it, a carry's or dual mode's switch, as ever)
+RoundCasting := 0
 ;(partyorders, the leader: a round it didn't plan the team in told to its followers - Party.ahk PartyOrderSkip)
 if (PartyOrdersLead())
 	PartyOrderSkip()
@@ -7247,4 +7506,6 @@ AutofarmerBlank()
 	;last said; one of the round's clicks refused, another window over the game there - GameUnderMouse, EndRound; the last
 	;target click refused for that - TargetClick, HitTarget)
 	global TargetPendUnread := 0, TargetSpotKeep := "", PicUnreadSaidAt := 0, RoundRefused := 0, TargetClickCovered := 0
+	;(v2-only: a round's cast under way - RoundYield)
+	global RoundCasting := 0
 	}

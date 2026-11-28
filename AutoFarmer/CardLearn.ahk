@@ -191,8 +191,15 @@ DiscardUnused()
 			continue
 			}
 		why := LearnWhyUnused(pid)
+		;(a round's cast you took over in the middle of, or F6: your pointer left where it is, nothing discarded -
+		;Autofarmer.ahk RoundYield, as DiscardCard)
+		if (RoundYield("a discard"))
+			break
 		MoveToCard(Round(c.x), Round(c.y))
 		s(Stats.Has("clickwait") ? Stats["clickwait"] : 40)
+		;(you at the keys or mouse during the wait - RoundYield: not clicked)
+		if (RoundYield("a discard"))
+			break
 		;(another program's window over Wizard101 there - GameUnderMouse, Autofarmer.ahk: not clicked - as ClickAt)
 		if (!GameInTray && !GameUnderMouse("a discard"))
 			break
@@ -562,8 +569,21 @@ LearnAllRound()
 			kept += 1, i += 1
 			continue
 			}
+		;(a round's cast you took over in the middle of, or F6: your pointer left where it is, nothing discarded -
+		;Autofarmer.ahk RoundYield, as DiscardCard - the round cut short)
+		if (RoundYield("a discard"))
+			{
+			cut := true
+			break
+			}
 		MoveToCard(Round(c.x), Round(c.y))
 		s(Stats.Has("clickwait") ? Stats["clickwait"] : 40)
+		;(you at the keys or mouse during the wait - RoundYield: not clicked)
+		if (RoundYield("a discard"))
+			{
+			cut := true
+			break
+			}
 		;(another program's window over Wizard101 there - GameUnderMouse, Autofarmer.ahk: not clicked - as ClickAt)
 		if (!GameInTray && !GameUnderMouse("a discard"))
 			{
@@ -640,6 +660,8 @@ LearnCards(picFix := 1)
 	;a false picture match this look - LearnRelearnBoxes: only those learned as the new card, below)
 	mem := LearnMemHand(answer)
 	relearnBoxes := LearnRelearnBoxes()
+	;(and the boxes it left out - LearnOffBoxes: not seen again as their learned card, below)
+	offBoxes := LearnOffBoxes()
 	placed := 0, fresh := 0, greyNew := 0, relook := 0, setsBefore := PicSets.Length, boxes := 0, notCards := 0, noPips := 0, onHand := 0, enchNew := 0
 	;(the game's names of the new cards learned this look - with the game's hand laid on the boxes, a copy is told by its name,
 	;not by its picture: below)
@@ -682,6 +704,12 @@ LearnCards(picFix := 1)
 		;this UI size - so the battle's own search finds the card if the hand's looked at again)
 		if (V1At(f, 14) = 1)
 			relook := 1
+		;(a box LearnMemHand left out - its picture a learned card, the game's card there another, not learned as that card -
+		;not seen again as the learned card either: with no game's card on it, LearnSeenAgain would read it by OCR - its text
+		;read again and put in, its pip digit, its icon - and the record rewritten as the look-alike after all. Nor learned
+		;as new: its name stays. Review 2026-11-28)
+		if (card.known != "" && offBoxes.Has(boxes))
+			continue
 		if (card.known != "")
 			placed += LearnSeenAgain(card)
 		else if (card.grey)
@@ -1243,6 +1271,18 @@ LearnRelearnBoxes(set := "")
 	return boxes
 	}
 
+;The boxes LearnMemHand left out in its last look - {n (as LearnRelearnBoxes'): the learned card's id}: a box whose picture is
+;a learned card the game has another card for there (flag game=, or what the record holds - LearnMemAgainst), not learned as
+;that card. LearnCards doesn't take it as seen again (LearnSeenAgain): the other card's text, pip digit and icon would go on
+;the record by OCR. set: LearnMemHand's new (empty) map, at its start
+LearnOffBoxes(set := "")
+	{
+	static boxes := V1Obj()
+	if (IsObject(set))
+		boxes := set
+	return boxes
+	}
+
 ;A learned card of your school (or in a shared slot - resources\) that the game names name already (flag game=): LearnMemHand
 ;doesn't learn a box as that card again - another record of it would be a duplicate
 LearnGameKnown(name)
@@ -1283,6 +1323,8 @@ LearnMemHand(answer)
 	static saidRelearn := V1Obj()
 	;(this look's boxes paired as a false picture match - emptied first, before any return: LearnRelearnBoxes)
 	lmhRel := V1Obj(), LearnRelearnBoxes(lmhRel)
+	;(and the boxes left out - LearnOffBoxes)
+	lmhOff := V1Obj(), LearnOffBoxes(lmhOff)
 	;(this pass's answer if it's 3 s old at most - PipsRead's: FindCards' VisionForget clears it when the hand changed)
 	lmhHand := VisionCards(1500, 3000)
 	if (!IsObject(lmhHand))
@@ -1312,9 +1354,21 @@ LearnMemHand(answer)
 		{
 		lmhM := lmhHand.cards[lmhI]
 		lmhC := (InStr(lmhB.known, "learned/") = 1) ? LearnCardOf(SubStr(lmhB.known, 9)) : LearnCardInSlot(StrReplace(lmhB.known, "/", "\"))
-		lmhWas := IsObject(lmhC) ? LearnFlag(lmhC, "game") : ""
+		lmhWas := IsObject(lmhC) ? LearnFlag(lmhC, "game") : "", lmhWhy := lmhWas " in the game"
+		;(a learned card the game never named (no flag game= - learned by OCR, or by an older version) is told from another
+		;by what it holds besides its picture: its name typed on the Spells tab, its text's numbers and schools, its kind and
+		;pips read - LearnMemAgainst. When they say the game's card is another, the picture matched the wrong card: the box
+		;taken as one whose learned card the game names otherwise, below - learned as the new card it is, or left out - never
+		;the record rewritten as the other card on its picture alone, however many times it's seen so. Review 2026-11-28:
+		;the two-sighting wait (LearnSeenAgain) let a look-alike that kept matching rewrite it a round later)
+		if (IsObject(lmhC) && lmhWas = "")
+			{
+			lmhWhy := LearnMemAgainst(lmhC, lmhM)
+			if (lmhWhy != "")
+				lmhWas := LearnName(lmhC)
+			}
 		;(a box the learned card in it isn't the game's card for: that box left out - one wrong pairing before mustn't stop
-		;the rest of the hand; said once a card)
+		;the rest of the hand; said once a card - and not seen again as that card either: LearnOffBoxes)
 		if (lmhWas != "" && lmhWas != LearnMemGame(lmhM))
 			{
 			;(unless the game's memory has its card where this box is - within Px(10), one game window (with two the memory can
@@ -1328,13 +1382,14 @@ LearnMemHand(answer)
 				&& LearnRelearnCount(lmhKey) < 3 && !LearnGameKnown(LearnMemGame(lmhM)))
 				{
 				if (!saidRelearn.Has(lmhKey))
-					saidRelearn[lmhKey] := 1, DebugLog("  the hand from the game's memory: box " lmhI " looks like learned card " lmhC.id " (" lmhWas ") by its picture, but the game has " LearnMemGame(lmhM) " where that box is (" Max(Abs(lmhX - lmhB.x), Abs(lmhY - lmhB.y)) " px off) - a false picture match: learned as the new card it is")
+					saidRelearn[lmhKey] := 1, DebugLog("  the hand from the game's memory: box " lmhI " looks like learned card " lmhC.id " (" lmhWhy ") by its picture, but the game has " LearnMemGame(lmhM) " where that box is (" Max(Abs(lmhX - lmhB.x), Abs(lmhY - lmhB.y)) " px off) - a false picture match: learned as the new card it is")
 				lmhB.known := "", lmhRel[lmhB.n] := lmhKey
 				}
 			else
 				{
 				if (!saidOff.Has(lmhC.id))
-					saidOff[lmhC.id] := 1, DebugLog("  the hand from the game's memory: box " lmhI " is learned card " lmhC.id " (" lmhWas " in the game), the game has " LearnMemGame(lmhM) " there - that box left out (said once)")
+					saidOff[lmhC.id] := 1, DebugLog("  the hand from the game's memory: box " lmhI " is learned card " lmhC.id " (" lmhWhy "), the game has " LearnMemGame(lmhM) " there - that box left out (said once)")
+				lmhOff[lmhB.n] := lmhC.id
 				continue
 				}
 			}
@@ -1371,6 +1426,110 @@ LearnMemHand(answer)
 		}
 	DebugLog("  the hand from the game's memory: " (lmhNames = "" ? "no cards" : lmhNames))
 	return lmhOut
+	}
+
+;Whether the game's card m (VisionCards'), laid on a box whose picture is learned card c - one the game never named (no flag
+;game=) - is another card than c by what c holds besides its picture: "" nothing says so (what it holds agrees, or it holds
+;nothing: the picture is all there is then, and the game's card fills it in - LearnSeenAgain, a second sighting first), else
+;why, for debug.log. A name typed on the Spells tab the game's name isn't - nor a near spelling of it (LearnNameNear: a
+;letter off or two swapped in six), nor a part of it - says so whatever else agrees: the box is then never that record's -
+;a nickname too. The game's card is learned as a record of its own when it's seen (a second record of that card, which may
+;take a slot - LearnPlace) and your box is left out from then on, never filled in by the game; type the game's name.
+;Else (never for a card you set: its kind and pips are yours to differ) two of: its text's numbers none of the game's,
+;its text's schools none of the game's, a kind read that isn't the game's, pips read that aren't - and no number of its
+;text the game's too (one alike: the same card read wrong, its kind put right - Hex learned as a blade, 2026-10-24); or
+;its text's numbers none of the game's where two reads agreed on that text (flag two). A treasure, item or enchanted copy
+;has its own numbers and pips: only its kind and schools count then. Review 2026-11-28
+LearnMemAgainst(c, m)
+	{
+	if (!IsObject(c) || !IsObject(m))
+		return ""
+	lmaR := LearnMemRead(m)
+	lmaNm := RegExReplace(StrLower(Trim(c.name)), "[^a-z0-9]")
+	if (lmaNm != "")
+		{
+		lmaG1 := RegExReplace(StrLower(lmaR.name), "[^a-z0-9]"), lmaG2 := RegExReplace(StrLower(lmaR.game), "[^a-z0-9]")
+		if ((lmaG1 != "" || lmaG2 != "") && !LearnNameNear(lmaNm, lmaG1) && !LearnNameNear(lmaNm, lmaG2))
+			return "named " Trim(c.name) " on the Spells tab"
+		}
+	if (LearnHasFlag(c, "user"))
+		return ""
+	lmaCopy := lmaR.item || lmaR.tc || m["ench"] != "" || LearnHasFlag(c, "tc") || LearnHasFlag(c, "item")
+	;(the numbers: the text's and the number kept - a damage range mended, LearnRangeFix, is the text's lowest put right)
+	lmaCn := LearnTextMarks(c.text " " c.value), lmaGn := LearnTextMarks(lmaR.text " " lmaR.value)
+	lmaShared := 0
+	if (lmaCn != "" && lmaGn != "")
+		Loop Parse, SubStr(lmaCn, 2, -1), ","
+			if (InStr(lmaGn, "," A_LoopField ","))
+				lmaShared := 1
+	if (lmaShared)
+		return ""
+	lmaWhy := "", lmaOff := 0
+	lmaNumOff := !lmaCopy && lmaCn != "" && lmaGn != ""
+	if (lmaNumOff)
+		lmaOff += 1, lmaWhy .= ", its text's numbers none of the game's (" c.text " - the game: " lmaR.text ")"
+	lmaCs := LearnTextMarks(c.text, 1), lmaGs := LearnTextMarks(lmaR.text, 1)
+	if (lmaCs != "" && lmaGs != "")
+		{
+		lmaSchOff := 1
+		Loop Parse, SubStr(lmaCs, 2, -1), ","
+			if (InStr(lmaGs, "," A_LoopField ","))
+				lmaSchOff := 0
+		if (lmaSchOff)
+			lmaOff += 1, lmaWhy .= ", its text's schools " Trim(lmaCs, ",") " (the game's " Trim(lmaGs, ",") ")"
+		}
+	if (c.type != "" && c.type != "keep" && lmaR.sure && lmaR.kind != "keep" && c.type != lmaR.kind)
+		lmaOff += 1, lmaWhy .= ", read as " LearnKindLabel(c.type) " (the game's " LearnKindLabel(lmaR.kind) ")"
+	if (!lmaCopy && !c.guess && c.pips != "" && lmaR.pips != "" && c.pips != lmaR.pips)
+		lmaOff += 1, lmaWhy .= ", " c.pips " pips read (the game's " lmaR.pips ")"
+	if (lmaOff >= 2 || (lmaNumOff && LearnHasFlag(c, "two")))
+		return SubStr(lmaWhy, 3)
+	return ""
+	}
+
+;Whether names a and b (lower case, letters and digits only - LearnMemAgainst) are one card's: the same, one a part of the
+;other (3 letters at least - "tower" of "towershield"), or a spelling a letter off - or two swapped - in six ("towr shield",
+;"sandstrom"). b "": false
+LearnNameNear(a, b)
+	{
+	if (a = "" || b = "")
+		return false
+	if (a = b || (StrLen(b) >= 3 && InStr(a, b)) || (StrLen(a) >= 3 && InStr(b, a)))
+		return true
+	;(edit distance, a row at a time - two letters side by side swapped one edit, not two: "sandstrom", "scoprion".
+	;Review 2026-11-28)
+	lnnLb := StrLen(b), lnnB := StrSplit(b), lnnPrev := [], lnnPrev2 := "", lnnCaWas := ""
+	Loop lnnLb + 1
+		lnnPrev.Push(A_Index - 1)
+	Loop Parse, a
+		{
+		lnnCa := A_LoopField, lnnCur := [A_Index]
+		Loop lnnLb
+			{
+			lnnD := Min(lnnPrev[A_Index + 1] + 1, lnnCur[A_Index] + 1, lnnPrev[A_Index] + (lnnCa == lnnB[A_Index] ? 0 : 1))
+			if (IsObject(lnnPrev2) && A_Index > 1 && lnnCa == lnnB[A_Index - 1] && lnnCaWas == lnnB[A_Index])
+				lnnD := Min(lnnD, lnnPrev2[A_Index - 1] + 1)
+			lnnCur.Push(lnnD)
+			}
+		lnnPrev2 := lnnPrev, lnnPrev := lnnCur, lnnCaWas := lnnCa
+		}
+	return lnnPrev[lnnLb + 1] <= Max(1, Min(StrLen(a), lnnLb) // 6)
+	}
+
+;Text s's numbers of two digits or more - schools 1: its school names (LearnSchools', lower case) - each once, as a list
+;",255,285," ("" none): what LearnMemAgainst holds a learned card's text to the game's by
+LearnTextMarks(s, schools := 0)
+	{
+	ltmRe := schools ? "i)\b(fire|ice|storm|myth|life|death|balance|sun|star|moon|shadow)\b" : "\d{2,}"
+	ltmOut := ",", ltmAt := 1
+	while (ltmAt := RegExMatch(s, ltmRe, &ltmM, ltmAt))
+		{
+		ltmW := schools ? StrLower(ltmM[0]) : String(ltmM[0] + 0)
+		if (!InStr(ltmOut, "," ltmW ","))
+			ltmOut .= ltmW ","
+		ltmAt += Max(1, ltmM.Len)
+		}
+	return (ltmOut = ",") ? "" : ltmOut
 	}
 
 ;---- A learned card you named, put right by the game's hand on any wizard (2026-10-25) ----

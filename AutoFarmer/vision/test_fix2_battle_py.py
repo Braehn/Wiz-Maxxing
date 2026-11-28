@@ -149,9 +149,12 @@ class TeamBudget(unittest.TestCase):
         st = S.State(hand(), [], pips=3, fhp=[5000, 2000, 2000], seat=4, me_first=True, mates=mates)
         foes = [S.Foe("Boss", 5000, boss=True), S.Foe("Mob1", 2000), S.Foe("Mob2", 2000)]
         tp = S.plan_team(st, S.Me("storm", 3000), foes, budget_ms=120, seed=3)
-        self.assertEqual(len(tp["orders"]), 4)
+        # (a wizard whose round won't fit the budget isn't started - no order, named in unplanned: each one planned or
+        # unplanned, never both; on a slow machine not every wizard - test_fix3_helper's tiny budget the same)
+        self.assertEqual(sorted([o["who"] for o in tp["orders"]] + tp["unplanned"]), [0, 1, 2, 3], tp)
+        self.assertTrue(tp["orders"], tp)
         self.assertIn("one pass only (too little time for a second)", tp["why"])
-        self.assertLess(tp["ms"], 600)          # (one round of each wizard's plays at most past it - loose)
+        self.assertLess(tp["ms"], 400, tp)      # (the first pass no longer runs a round past the budget - loose)
         # (time enough: a second pass, no note)
         tp = S.plan_team(st, S.Me("storm", 3000), foes, n=2, budget_ms=20000, seed=3)
         self.assertNotIn("one pass only (too little time for a second)", tp["why"])
