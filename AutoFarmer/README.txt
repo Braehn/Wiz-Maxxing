@@ -606,13 +606,17 @@ collect goals; your only deck: anything else) and the settings its cards call
 for - no blades in it: blades off (traps, auras, bubbles, heals, Tower Shield,
 Reshuffle the same), boost first with 4+ boosts and a big hit, hit first with
 mostly AoEs. A deck already on that Equipment Set takes the link instead of a
-new one; six decks at most on the tab. Read again later, a linked deck
-follows its in-game deck (a set moved, cards changed) - but a setting you set
-or clear yourself on the tab is yours: never changed again (the file's
-learned| line lists the ones learning set). A learned deck you delete on the
-tab isn't made again by itself every 30 minutes - the From game button makes
-it again. A linked deck whose in-game deck leaves its Equipment Set has its
-Equipment Set cleared here too (it's in none now).
+new one; six decks at most on the tab. By itself (every 30 minutes) a deck is
+made only for an in-game deck in an Equipment Set: the one you wear in no set
+gets none, so the decks you wear don't fill the six (logged once: "not made:
+in no Equipment Set - From game makes it"). The From game button makes one for
+any deck. One made before is kept and still followed. Read again later, a
+linked deck follows its in-game deck (a set moved, cards changed) - but a
+setting you set or clear yourself on the tab is yours: never changed again
+(the file's learned| line lists the ones learning set). A learned deck you
+delete on the tab isn't made again by itself every 30 minutes - the From game
+button makes it again. A linked deck whose in-game deck leaves its Equipment
+Set has its Equipment Set cleared here too (it's in none now).
 At the same priority a deck from the game with its Equipment Set is picked over
 one with no set (the Small and Large decks to start with) - not for a boss, and
 only on the character it was read from - and its set is put on by itself - its

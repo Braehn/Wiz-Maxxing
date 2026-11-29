@@ -1348,13 +1348,16 @@ DeckDelClick(A_GuiEvent := "", A_GuiControl := "", Info := "", *)
 ;from its effects; vision\battlesim.py learn_decks) answers a "learn" line for each in-game deck in an Equipment Set:
 ;learn|gid|name|school|eqset|when|k=v,...|why. Each becomes a deck here: the one linked to it (game|<gid> in its file),
 ;else one with no link on that Equipment Set (and its school, or any), else a new one (six decks at most on the tab: no
-;room - said, not made). Linked: its Equipment Set follows the game's (the set that puts that deck on), its school is
-;filled in when it's "any", and its learned settings (learned| in the file) follow the cards - a setting you set yourself
-;(one not in learned|) is never changed or cleared; a new deck takes its name and what it's for too. manual: the Cards
-;tab's button (said there; a refusal - in a battle, the helper off - too). Returns the lines it logged ("" none read)
+;room - said, not made; the worn one in no Equipment Set gets a new one only from the From game button). Linked: its
+;Equipment Set follows the game's (the set that puts that deck on), its school is filled in when it's "any", and its
+;learned settings (learned| in the file) follow the cards - a setting you set yourself (one not in learned|) is never
+;changed or cleared; a new deck takes its name and what it's for too. manual: the Cards tab's button (said there; a
+;refusal - in a battle, the helper off - too). Returns the lines it logged ("" none read)
 DeckLearnGame(manual := false)
 	{
 	global DeckLearnAt, DeckLearnSaid ; (v1 globals it sets)
+	;(the in-game decks in no Equipment Set already logged as not made - once each while the bot runs, not every 30 minutes)
+	static dlgNoSetSaid := V1Obj()
 	DeckLearnAt := A_TickCount
 	if (!IsObject(DeckList))
 		DeckLoadAll()
@@ -1386,7 +1389,7 @@ DeckLearnGame(manual := false)
 			DebugLog(DeckLearnSaid)
 		return ""
 		}
-	dlgOut := "", dlgN := 0, dlgMade := 0, dlgChanged := 0, dlgFull := "", dlgGone := ""
+	dlgOut := "", dlgN := 0, dlgMade := 0, dlgChanged := 0, dlgFull := "", dlgGone := "", dlgNoSet := ""
 	;(each in-game deck's Equipment Sets by the game's memory - its deck| line: {gid: ",1,3,"}, ",," one the reading lists in
 	;none - the backpack's too, this character's only. Trusted only when the sets were read whole: some deck in one, and no
 	;"couldn't be read whole" said - else none known, and a linked deck keeps its set)
@@ -1431,6 +1434,20 @@ DeckLearnGame(manual := false)
 			dlgGone .= (dlgGone = "" ? "" : ", ") dlgL.name
 			continue
 			}
+		;(in no Equipment Set - the worn one: no deck made here by itself; logged once a deck and reason, so a read that
+		;couldn't tell still gets the real reason said once after a good one)
+		if (dlgSaid = "noset" || dlgSaid = "setunknown")
+			{
+			dlgWhy := dlgSaid = "noset" ? "in no Equipment Set" : dlgSets.Has(dlgL.gid) ? "its Equipment Set (" Trim(dlgSets[dlgL.gid], ",") ") isn't one of 1-9"
+				: "its Equipment Sets couldn't be read"
+			dlgNoSet .= (dlgNoSet = "" ? "" : ", ") dlgL.name ": " dlgWhy
+			if (!dlgNoSetSaid.Has(dlgSaid "|" dlgL.gid))
+				{
+				dlgNoSetSaid[dlgSaid "|" dlgL.gid] := 1
+				DebugLog("Decks from the game: " dlgL.name " not made: " dlgWhy " - From game makes it")
+				}
+			continue
+			}
 		if (dlgNew)
 			dlgMade += 1
 		else if (dlgSaid != "")
@@ -1441,14 +1458,14 @@ DeckLearnGame(manual := false)
 			dlgOut .= dlgSaid "`n"
 			}
 		}
-	;(a linked deck whose in-game deck the reading lists, with no learn line for it - taken out of its Equipment Set, in the
-	;backpack - and not in that set now: its set follows the game's (its first, else none). Kept, a press of the old set's key
-	;put another in-game deck on under this deck's settings)
+	;(a linked deck whose in-game deck the reading lists, with no learn line for it - taken out of its Equipment Set, in
+	;the backpack - and not in that set now: its set follows the game's (its first of 1-9, else none). Kept, a press of
+	;the old set's key put another in-game deck on under this deck's settings)
 	for dlgI, dlgD in DeckList
 		{
 		if (dlgD.game = "" || !dlgD.eqset || dlgDone.Has(dlgD.game) || !dlgSets.Has(dlgD.game) || InStr(dlgSets[dlgD.game], "," dlgD.eqset ","))
 			continue
-		dlgC := DeckCopy(dlgD), dlgC.eqset := RegExMatch(dlgSets[dlgD.game], "^,([1-9]),", &dlgM) ? dlgM[1] + 0 : 0
+		dlgC := DeckCopy(dlgD), dlgC.eqset := RegExMatch(dlgSets[dlgD.game], ",([1-9]),", &dlgM) ? dlgM[1] + 0 : 0
 		if (!DeckSave(dlgC))
 			continue
 		dlgSaid := dlgC.name "'s Equipment Set " dlgD.eqset " -> " (dlgC.eqset ? dlgC.eqset : "none") " (its in-game deck is in " (dlgC.eqset ? "that one" : "none") " now)"
@@ -1459,6 +1476,7 @@ DeckLearnGame(manual := false)
 		DebugLog("Decks from the game: no room for " dlgFull " (six decks at most on the Cards tab - delete one to make room)")
 	DeckLearnSaid := "Decks from the game: " dlgN " in an Equipment Set read" (dlgMade ? ", " dlgMade " made" : "") (dlgChanged ? ", " dlgChanged " brought up to date" : "")
 		. (!dlgMade && !dlgChanged ? " - nothing new" : "") (dlgFull != "" ? " (no room for " dlgFull ")" : "") (dlgGone != "" ? " (" dlgGone ": deleted by you, not made again)" : "")
+		. (dlgNoSet != "" ? " (not made - From game makes it: " dlgNoSet ")" : "")
 	if (manual || dlgMade || dlgChanged)
 		DebugLog(DeckLearnSaid)
 	if (dlgMade || dlgChanged)
@@ -1471,10 +1489,13 @@ DeckLearnGame(manual := false)
 	}
 
 ;One learned in-game deck L ({gid, name, school, eqset, when, vals, why}) into a deck here (see DeckLearnGame) - what
-;changed in words ("" nothing), "full" (a new one needed, six there already) or "gone" (its deck here deleted by you - not
-;made again by itself: DeckGone; a deck of yours with no link on its Equipment Set is still linked to it); isNew: it was made. sets: each in-game deck's Equipment Sets by the game's
-;memory ({gid: ",1,3,"} - DeckLearnGame's; none known: a linked deck keeps its set on a reading of none). manual: the Cards
-;tab's From game button - a deck you deleted is made again then
+;changed in words ("" nothing), "full" (a new one needed, six there already), "gone" (its deck here deleted by you - not
+;made again by itself: DeckGone; a deck of yours with no link on its Equipment Set is still linked to it), "noset" (a
+;new one needed for an in-game deck in no Equipment Set - not made by itself) or "setunknown" (the same with its
+;Equipment Set not known: the sets not read whole, or its set not one of 1-9 - not made either); isNew: it was made.
+;sets: each in-game deck's Equipment Sets by the game's memory ({gid: ",1,3,"} - DeckLearnGame's; none known: a linked
+;deck keeps its set on a reading of none). manual: the Cards tab's From game button - a deck you deleted, or one in no
+;set, is made then
 DeckLearnOne(L, &isNew := false, sets := "", manual := false)
 	{
 	isNew := false
@@ -1498,6 +1519,12 @@ DeckLearnOne(L, &isNew := false, sets := "", manual := false)
 		;From game button makes it, and it leaves the gone list only once made or linked, below - "full" keeps it there)
 		if (!manual && DeckGone(L.gid))
 			return "gone"
+		;(in no Equipment Set - the worn one, 2026-11-29 "only decks with a set": not made by itself, so each deck you wear
+		;doesn't take one of the six; the From game button makes it. One made or linked before is kept and learned, above.
+		;"noset" only when the game's memory's sets were read whole and list it in none; else "setunknown" - its sets not
+		;read whole (a game patch can move them), or its set not one of 1-9 - not made either, but not said to be in none)
+		if (!manual && !L.eqset)
+			return (IsObject(sets) && sets.Has(L.gid) && sets[L.gid] = ",,") ? "noset" : "setunknown"
 		if (DeckList.Length >= 6)
 			return "full"
 		dloId := DeckNewId()

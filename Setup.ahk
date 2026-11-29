@@ -42,13 +42,14 @@
 ;                     Paths" (type Wiz-Maxxing in Win+R) - yours only, no admin
 ;   Cheat Engine speedhack  (optional, never ticked by itself - risky: KingsIsle may notice) the speedhack the bot's
 ;                     Settings switch on: Cheat Engine installed if it isn't (its installer from cheatengine.org,
-;                     opened for you to click through - never silently: that takes the other programs it recommends),
+;                     opened for you to click through - never silently: that takes the other programs it recommends -
+;                     and only when it's signed by Cheat Engine's publisher, Cheat Engine EZ; else its site opens),
 ;                     and the bot's script (CheatEngine\wiz-maxxing.lua) put in its autorun folder (Program Files: asks
 ;                     for admin) - Cheat Engine then attaches to Wizard101 by itself and the bot's two keys set the
 ;                     speed (of the Wizard101 window in front, the one the bot walks). Then, if you say so, the
 ;                     bot's speedhack setting on: the bot starts Cheat Engine
-;   AutoHotkey v2     only to change the scripts and rebuild the exes (build.cmd); its installer run (asks for admin)
-;                     only when Windows finds a valid signature on it and you've seen whose - else autohotkey.com opens
+;   AutoHotkey v2     only to change the scripts and rebuild the exes (build.cmd): autohotkey.com opens, you install it
+;                     from there yourself (AutoHotkey doesn't sign its installers - Setup runs no unsigned one as admin)
 ;   Git               only to get updates with git pull; asks for admin
 ;   GitHub updates    a read-only GitHub token, so Wiz-Maxxing can check for and download new versions when you
 ;                     open it (the repo is private): the token page opens, you paste the token, it's tested and
@@ -119,7 +120,7 @@ ogcCheckboxSuWa := Su.Add("Checkbox", "xm y+8 w260 vSuWa", "Open with Wizard101 
 ogcTextSuWaS := Su.Add("Text", "x+8 w350 vSuWaS", "...")
 ogcCheckboxSuCe := Su.Add("Checkbox", "xm y+8 w260 vSuCe", "Cheat Engine speedhack (optional, risky)")
 ogcTextSuCeS := Su.Add("Text", "x+8 w350 vSuCeS", "...")
-ogcCheckboxSuAh := Su.Add("Checkbox", "xm y+8 w260 vSuAh", "AutoHotkey v2 (to rebuild; may open its site)")
+ogcCheckboxSuAh := Su.Add("Checkbox", "xm y+8 w260 vSuAh", "AutoHotkey v2 (opens autohotkey.com)")
 ogcTextSuAhS := Su.Add("Text", "x+8 w350 vSuAhS", "...")
 ogcCheckboxSuGi := Su.Add("Checkbox", "xm y+8 w260 vSuGi", "Git (to get updates with git pull)")
 ogcTextSuGiS := Su.Add("Text", "x+8 w350 vSuGiS", "...")
@@ -240,7 +241,7 @@ SuCheck(tick := false)
 	ceOther := ceIn && !ceOk && other != "" && V1FileRead(CeScriptPath(ce), "UTF-8") == CeScriptText(other)
 	SuShow("SuCe", "SuCeS", ceOk, ce = "" ? "not installed (only for the speedhack)" : ceOk ? "set up: attaches to Wizard101, the bot's speed keys" : ceOther ? "set up, " forOther : ceIn ? "found - its Wiz-Maxxing script is older or another folder's" : "found - not set up for the bot yet", tick, ceIn && !ceOther)
 	ahk := SuAhk()
-	SuShow("SuAh", "SuAhS", ahk != "", ahk != "" ? "found: " SuShort(ahk) : "not installed (to rebuild; may only open autohotkey.com)", tick, false)
+	SuShow("SuAh", "SuAhS", ahk != "", ahk != "" ? "found: " SuShort(ahk) : "not installed (to rebuild the exes; opens autohotkey.com)", tick, false)
 	git := SuWhere("git.exe")
 	SuShow("SuGi", "SuGiS", git != "", git != "" ? "found" : "not installed (only for updates)", tick, false)
 	}
@@ -710,6 +711,8 @@ SuParseReleases(resp, rels)
 			rel.name := UpUnescape(m[1])
 		if (RegExMatch(one, '"url":\s*"([^"]+/releases/assets/\d+)",\s*"id":\s*\d+,\s*"node_id":\s*"[^"]*",\s*"name":\s*"([^"]+\.zip)"', &m))
 			rel.zipUrl := m[1], rel.zipName := m[2]
+		;(its signature beside it, read here too - UpCheckSig then needn't ask GitHub for it by tag)
+		rel.sigUrl := UpSigAsset(one, rel.zipName)
 		;(nothing to download - v0.01: left out)
 		if (rel.zipUrl = "")
 			continue
@@ -907,6 +910,13 @@ SuDownloadOnly(rel)
 			{
 			V1Do(DirDelete, tmp, 1)
 			return SuSay("the download failed: " err, -1)
+			}
+		;(a pre-release since releases were signed - v1.14.9 - is signed too: checked as an update is (UpCheckSig) before
+		;anything's unpacked where you may run its exes. Older ones have none: unpacked as before)
+		if ((rel.sigUrl != "" || UpSigNeeded(rel.tag)) && !UpCheckSig(rel, zip, &why))
+			{
+			V1Do(DirDelete, tmp, 1)
+			return SuSay("not unpacked: " why " - nothing kept", -1)
 			}
 		V1RunWait("powershell -NoProfile -ExecutionPolicy Bypass -Command `"try { Expand-Archive -LiteralPath " UpPsQuote(zip) " -DestinationPath " UpPsQuote(dest) " -Force -ErrorAction Stop } catch { exit 1 }`"", , "Hide")
 		unzipped := (ErrorLevel = 0)
@@ -1254,50 +1264,12 @@ SuInstallAhk()
 	SuLogLine("== AutoHotkey v2")
 	if (SuAhk() != "")
 		return SuLogLine("already installed: " SuAhk())
-	;(v2 port: the scripts are v2 now - v1 downloaded v1.1's installer, ahk-install.exe, and ran it with /S; v2's
-	;installer takes /silent /installto, and doesn't ask for admin itself - *RunAs: Windows asks, as it did for v1.1's)
-	url := "https://www.autohotkey.com/download/ahk-v2.exe"
-	;(it runs as admin: a fresh name each time, not a fixed %TEMP%\ahk-v2-install.exe another program of yours could
-	;have put there, or swap in while Windows asks - 2026-11-28)
-	file := A_Temp "\ahk-v2-install-" A_TickCount "-" Random(100000, 999999) ".exe"
-	SuLogLine("downloading the v2 installer from autohotkey.com...")
-	V1Do(FileDelete, file)
-	V1Do(Download, url, file)
-	if (ErrorLevel || !FileExist(file))
-		return SuLogLine("couldn't download it - get it from https://www.autohotkey.com/")
-	;(held open from here until it has run - read, no writing or deleting it by anyone else - so the file whose
-	;signature is checked is the one Windows runs as admin)
-	try
-		held := FileOpen(file, "r -wd")
-	catch
-		held := ""
-	if (!IsObject(held))
-		{
-		V1Do(FileDelete, file)
-		return SuLogLine("couldn't hold the downloaded installer (something else has it open) - not run: get it from https://www.autohotkey.com/")
-		}
-	;(only a validly signed installer runs as admin, and you've seen whose signature - as Cheat Engine's)
-	signer := SuSigner(file)
-	if (signer = "")
-		{
-		held.Close()
-		V1Do(FileDelete, file)
-		V1Run("https://www.autohotkey.com/")
-		return SuLogLine("not run: Windows finds no valid signature on the downloaded AutoHotkey installer (AutoHotkey's releases usually carry none - not a sign it was tampered with), and Setup doesn't run an unsigned one as admin - autohotkey.com is open: install AutoHotkey v2 from there yourself (its compiler: AutoHotkey's Dash > Compile)")
-		}
-	SuLogLine("its installer is signed by: " signer)
-	if (MsgBox("AutoHotkey v2's installer is downloaded - signed by:`n" signer "`n`nRun it as admin (Windows asks)? It installs into " A_ProgramFiles "\AutoHotkey.", "Wizard101 bot setup", 36) != "Yes")
-		{
-		held.Close()
-		V1Do(FileDelete, file)
-		return SuLogLine("not run - nothing done")
-		}
-	SuLogLine("installing (Windows asks for admin)...")
-	V1RunWait("*RunAs `"" file "`" /silent /installto `"" A_ProgramFiles "\AutoHotkey`"")
-	held.Close()
-	;(v1: the "exit" below was this FileDelete's ErrorLevel - 0 deleted, 1 not - not the installer's exit code)
-	V1Do(FileDelete, file)
-	SuLogLine(SuAhk() != "" ? "AutoHotkey v2 is ready - build.cmd can rebuild the exes" : "it isn't found after the installer (exit " ErrorLevel ") - get it from https://www.autohotkey.com/ (its compiler: AutoHotkey's Dash > Compile)")
+	;(nothing downloaded: its site opens, and you install it yourself. AutoHotkey doesn't sign its installers, and Setup
+	;runs no unsigned installer as admin - one in %TEMP% another program of yours could have put there. v1 downloaded
+	;v1.1's installer and ran it with /S; the v2 port downloaded v2's and ran it only when it was signed - so never -
+	;2026-11-29)
+	V1Run("https://www.autohotkey.com/")
+	SuLogLine("autohotkey.com is open: AutoHotkey v2 is installed by hand from there (Download > v2) - only needed to change the scripts and rebuild the exes with build.cmd (its compiler: AutoHotkey's Dash > Compile)")
 	}
 
 SuInstallGit()
@@ -1334,7 +1306,7 @@ SuInstallCe()
 	SuLogLine("Cheat Engine: " ce)
 	if (!SuCePut(ce, text))
 		return SuLogLine("the bot's script couldn't be put in " ce "\autorun (admin not given?) - nothing else done")
-	SuLogLine("the bot's script is in its autorun folder (wiz-maxxing.lua): each time Cheat Engine starts it attaches to Wizard101 by itself (again after the game exits), and the bot's keys set the speed - the walking key speeds up the Wizard101 window in front, so another account's window is never sped up - " SuCeKeys())
+	SuLogLine("the bot's script is in its autorun folder (wiz-maxxing.lua): each time Cheat Engine starts it attaches to Wizard101 by itself (again after the game exits), and the bot's keys set the speed - the walking key speeds up the Wizard101 window in front, so another account's window is never sped up, and only while the bot runs and walks (its heartbeat: the bot closed or crashed, the game's back to 1x within 8 s; the bot has to be this version or newer) - " SuCeKeys())
 	SuLogLine("Cheat Engine's own Settings > Hotkeys entries for those keys aren't needed now (clear them if you set them before)")
 	if (CeRunning())
 		SuLogLine("Cheat Engine is running - close it and start it again: the script runs when it starts")
@@ -1350,7 +1322,8 @@ SuInstallCe()
 
 ;Cheat Engine from cheatengine.org: its installer downloaded and opened for you to click through - one of its pages
 ;recommends other programs: Decline it. Never silently (/VERYSILENT): that takes those offers. Opened only when Windows
-;finds a valid signature on it, and you've seen whose; otherwise its download page opens (SuCeByHand). Its folder, "" if not
+;finds a valid signature on it by Cheat Engine's publisher (Cheat Engine EZ - SuSigner), and you say so; otherwise its
+;download page opens (SuCeByHand). Its folder, "" if not
 SuGetCheatEngine()
 	{
 	page := "https://www.cheatengine.org/downloads.php"
@@ -1367,7 +1340,7 @@ SuGetCheatEngine()
 	if (url = "")
 		return SuCeByHand(page, "its download link wasn't found on " page)
 	;(it asks for admin itself: a fresh name each time, not a fixed %TEMP%\CheatEngineSetup.exe another program of yours
-	;could swap while you read whose signature it is - as AutoHotkey's, SuInstallAhk - 2026-11-28)
+	;could swap while you read whose signature it is - 2026-11-28)
 	file := A_Temp "\CheatEngineSetup-" A_TickCount "-" Random(100000, 999999) ".exe"
 	SuLogLine("downloading Cheat Engine's installer: " url)
 	V1Do(FileDelete, file)
@@ -1388,15 +1361,18 @@ SuGetCheatEngine()
 		V1Do(FileDelete, file)
 		return SuCeByHand(page, "couldn't hold the downloaded installer (something else has it open) - not opened")
 		}
-	signer := SuSigner(file)
-	if (signer = "")
+	;(and only Cheat Engine's publisher's: any valid signature isn't enough - a program of someone else's they've signed,
+	;linked from the page or put in its place, would be shown to you as Cheat Engine's installer - 2026-11-29)
+	mine := false
+	signer := SuSigner(file, "Cheat Engine EZ", &mine)
+	if (!mine)
 		{
 		held.Close()
 		V1Do(FileDelete, file)
-		return SuCeByHand(page, "Windows finds no valid signature on the downloaded installer - not opened")
+		return SuCeByHand(page, signer = "" ? "Windows finds no valid signature on the downloaded installer - not opened" : "the downloaded installer is signed by " signer " - not Cheat Engine's publisher's signature (CN=Cheat Engine EZ): not opened")
 		}
-	SuLogLine("its installer is signed by: " signer)
-	if (MsgBox("Cheat Engine's installer is downloaded - signed by:`n" signer "`n`nOpen it? Click through it yourself, and Decline the other programs it recommends.", "Wizard101 bot setup", 36) != "Yes")
+	SuLogLine("its installer is signed by Cheat Engine's publisher: " signer)
+	if (MsgBox("Cheat Engine's installer is downloaded - signed by its publisher:`n" signer "`n`nOpen it? Click through it yourself, and Decline the other programs it recommends.", "Wizard101 bot setup", 36) != "Yes")
 		{
 		held.Close()
 		V1Do(FileDelete, file)
@@ -1424,14 +1400,18 @@ SuCeByHand(page, why)
 	return ""
 	}
 
-;Whose valid signature an exe carries (Windows' Authenticode check), "" if none. Valid only by PowerShell's exit code
-;(7), not by what's in its output file - a file in %TEMP% another program of yours could write a name into; that one a
-;fresh name each time - 2026-11-28
-SuSigner(file)
+;Whose valid signature an exe carries (Windows' Authenticode check), "" if none. mine: true only when it's valid and
+;its signer's subject CN is cn - its publisher's (Cheat Engine's: CN=Cheat Engine EZ, O=Cheat Engine EZ, Waalre, NL),
+;exactly. Valid and whose only by PowerShell's exit code (7 cn's, 8 someone else's), not by what's in its output file -
+;a file in %TEMP% another program of yours could write a name into; that one a fresh name each time - 2026-11-28. The
+;name shown is its simple name (the CN), and the CN is looked for among its subject's parts, one per line - not in the
+;one-line subject, where another part's value could hold ", CN=..." - 2026-11-29
+SuSigner(file, cn, &mine)
 	{
+	mine := false
 	tmp := A_Temp "\su_signer_" A_TickCount "_" Random(100000, 999999) ".txt"
-	V1RunWait(A_ComSpec " /c powershell -NoProfile -ExecutionPolicy Bypass -Command `"$s = Get-AuthenticodeSignature -LiteralPath " UpPsQuote(file) "; if ($s.Status -eq 'Valid') { $s.SignerCertificate.GetNameInfo('SimpleName', $false); exit 7 }; exit 1`" > `"" tmp "`" 2>nul", , "Hide")
-	valid := (ErrorLevel = 7)
+	V1RunWait(A_ComSpec " /c powershell -NoProfile -ExecutionPolicy Bypass -Command `"$s = Get-AuthenticodeSignature -LiteralPath " UpPsQuote(file) "; if ($s.Status -ne 'Valid') { exit 1 }; $c = $s.SignerCertificate; $n = $c.GetNameInfo('SimpleName', $false); $n; if ($n -ceq " UpPsQuote(cn) " -and (($c.SubjectName.Decode('UseNewLines') -split '\r?\n') -ccontains ('CN=' + " UpPsQuote(cn) "))) { exit 7 }; exit 8`" > `"" tmp "`" 2>nul", , "Hide")
+	valid := (ErrorLevel = 7) || (ErrorLevel = 8), mine := (ErrorLevel = 7)
 	out := Trim(V1FileRead(tmp), " `t`r`n")
 	V1Do(FileDelete, tmp)
 	;(valid, but no name in it: still shown as something)

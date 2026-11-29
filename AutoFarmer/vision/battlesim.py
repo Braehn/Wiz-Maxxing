@@ -3862,7 +3862,8 @@ def learn_deck(deck, facts=None, n_decks=1):
     sets = sets if isinstance(sets, list) else []
     name = deck.get("display") or deck.get("object_name") or "Game deck"
     name = re.sub(r"[^\x20-\x7E]|\|", "", str(name)).strip()[:30] or "Game deck"
-    eq = sets[0] if sets and isinstance(sets[0], int) and not isinstance(sets[0], bool) and 1 <= sets[0] <= 9 else 0
+    # (its first set the bot's keys put on - 1-9: a deck in set 12 and set 3 is set 3's, not in none)
+    eq = next((s for s in sets if isinstance(s, int) and not isinstance(s, bool) and 1 <= s <= 9), 0)
     return {"gid": "%x" % deck["gid"] if isinstance(deck.get("gid"), int) else str(deck.get("gid") or ""),
             "name": name, "school": school_of(deck.get("school")) or "any",
             "eqset": eq, "when": when, "vals": vals,

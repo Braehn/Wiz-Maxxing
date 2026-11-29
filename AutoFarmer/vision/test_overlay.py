@@ -1527,7 +1527,9 @@ class AhkParity(unittest.TestCase):
         self.assertIn('HkTry("*RButton", "Off")', m.group(0))
         self.assertIn('HkTry("*RButton", MouseLockSwallow, "On")', m.group(0))
         af = '\n'.join(ahk_code(ahk_lines('Autofarmer.ahk')))
-        self.assertRegex(af, r'\nif \(SpeedSetting\(\)\)\s*SpeedNow := fast \? SpeedFactor\(\) : 1\s*SpeedSentAt := A_TickCount')
+        # (and the walking speed not counted when Cheat Engine has the heartbeat script: its walking key did nothing)
+        self.assertRegex(af, r'\nif \(SpeedSetting\(\) && \(!fast \|\| mskCe = "" \|\| !InStr\(V1FileRead\(CeScriptPath\(mskCe\), "UTF-8"\), '
+                             r'"SpeedHeartbeat\.txt"\)\)\)\s*SpeedNow := fast \? SpeedFactor\(\) : 1\s*SpeedSentAt := A_TickCount')
 
     def test_autofarmer(self):
         code = ahk_code(ahk_lines('Autofarmer.ahk'))

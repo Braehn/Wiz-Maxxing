@@ -63,6 +63,12 @@ global SpeedOff, SpeedMiss
 ;The 1x key pressed again for a wizard still turning sped up, how many times in a row (NavTurn - after 3, it's Cheat
 ;Engine restarted with the game still fast: its 1x key does nothing - the walking key left alone for the run, you told)
 global SpeedOneTries
+;The heartbeat for Cheat Engine's script (SpeedBeat - its walking key speeds the game only while it's fresh): 1 on, the
+;time written every 2 s while the game's at the walking speed; 0 "off" written; -1 nothing written yet this run. When it
+;was last written (A_TickCount), and written late (the bot held up 5 s or more: the script may have put the game back to
+;1x by itself - SpeedWalking's 1x key makes sure)
+;(v2-only - the port tools don't know them: set in WalkerInit, blank in WalkerBlank)
+global SpeedBeatOn, SpeedBeatAt, SpeedBeatLate
 ;A quest offer's Accept: when a dialogue was last Spaced through (its offer may follow), the looks since, the clicks
 ;on this offer and when the first was
 global WkDlgEndAt, WkAcceptLooks, WkAcceptClicks, WkAcceptAt
@@ -236,7 +242,7 @@ WalkerInit(prefix := "AutoQuester")
 	global ChaseTime, CollectMax, CollectStall, NoArrowNotify, WaitNotify, ResetTeleport, ResetEvery, StuckForever, OnTopDist ; (v1 globals it sets)
 	global NavAgreeNeed, NavTurnTol, NavTurnCap, NavRoute, Walking, HeldW, KeysDown, Refocus, WkFarAt, WkTurnAt, WkWalkFrom ; (v1 globals it sets)
 	global SpeedNow, SpeedSentAt, WkSpeedHold, SpeedSlowDist, SpeedSlowUnits, SpeedOff, SpeedMiss, SpeedExitUnits, WkTalkXs ; (v1 globals it sets)
-	global SpeedOneTries ; (v2-only: the port tools don't know it)
+	global SpeedOneTries, SpeedBeatOn, SpeedBeatAt, SpeedBeatLate ; (v2-only: the port tools don't know them)
 	global WkTalkGoal, WkArrGoal, WkGoalIdWas, WkTalkNoted, WkGoalType, WkGoalNpc, WkGoalId, WkGoalItem, WkGoalCount ; (v1 globals it sets)
 	global WkGoalTotal, WkGoalItemKey, WkGoalMobKey, WkGoalNpcFirst, WkGoalNpcLast, WkNavNoPlace, WkNpN, WkNpGoal, WkNpAt ; (v1 globals it sets)
 	global WkNavLast, WkNpTarget, WkArr1Key, WkArr1Look, WkPromptText, WkGoalZones, WkTransUsed, WkTransSeen, WkTransStep ; (v1 globals it sets)
@@ -352,6 +358,7 @@ WalkerInit(prefix := "AutoQuester")
 	Walking := 0, HeldW := 0, KeysDown := 0, Refocus := 0, WkFarAt := 0, WkTurnAt := 0, WkWalkFrom := 0
 	;(1x within SpeedSlowUnits of the goal - 1.4 s at 2x; 600 was a third of a second, less than a step: 2026-10-25 2x at 23 by Edith)
 	SpeedNow := 1, SpeedSentAt := 0, WkSpeedHold := 0, SpeedSlowDist := 40, SpeedSlowUnits := 2500, SpeedOff := "", SpeedMiss := 0, SpeedOneTries := 0
+	SpeedBeatOn := -1, SpeedBeatAt := 0, SpeedBeatLate := 0
 	;(...the goal zones away - the way out of this one: nothing to overshoot pushing into it, as before)
 	SpeedExitUnits := 600
 	WkTalkXs := [], WkTalkGoal := "", WkArrGoal := "", WkGoalIdWas := "", WkTalkNoted := "", WkGoalType := "", WkGoalNpc := "", WkGoalId := ""
@@ -4798,7 +4805,8 @@ WalkTurnRadius()
 ;Cheat Engine (yours - installed, attached to Wizard101 and its hotkeys set by you) speeds the game up; the bot only
 ;presses its hotkeys: speedkeyfast (the speed speedfactor) while walking, speedkeynormal (1x) for everything else -
 ;battles, talking, dialogues, shops, near the goal, getting round an obstacle, when you play, F6, and when it stops.
-;F13-F24: no keyboard has them, nothing else uses them
+;F13-F24: no keyboard has them, nothing else uses them. With the bot's own script in Cheat Engine (Setup's): a heartbeat
+;file too while it walks fast (SpeedBeat) - the script speeds the game only while that's fresh
 
 ;Whether the speedhack's on (AutoFarmer's speedhack setting; AutoQuester by itself: never)
 SpeedOn()
@@ -4863,8 +4871,18 @@ SpeedSetIn(fast, why, force)
 	;only if it isn't at 1x already)
 	if (want > 1 && !(HeldW && WalkMayPress()))
 		want := 1, why := "not walking any more (" (!WalkBotOn() ? "the bot's off" : !Walking ? "walking off" : !HeldW ? "W let go" : !GameActive() ? "Wizard101 not in front" : "you at the keyboard or mouse") ")"
+	;(1x wanted: the heartbeat off first - before the key, and also when the key doesn't go out below (at 1x already by
+	;the bot's count, no input desktop): Cheat Engine's script puts a game it sped back to 1x by itself then - a 1x press
+	;Windows dropped no longer leaves the game sped up, review gap1-4)
+	if (want = 1)
+		SpeedBeat(false)
 	SpeedNow := SpeedNow ? SpeedNow : 1
-	if (want = SpeedNow && !(force && want = 1 && (SpeedSentAt || SpeedSetting())))
+	;(fast by the bot's count with the heartbeat not on is no reason to skip the walking key: a 1x Windows dropped after
+	;"off" (the PC locked - SpeedNow left fast), which Cheat Engine's script answered by setting the game back to 1x itself,
+	;or the tray's walking key (MenuSpeedKey) with no heartbeat - the game may well be at 1x. The key again, with the
+	;heartbeat fresh first: else the turns are timed for the walking speed on a 1x game, and the turn check leaves the
+	;speedhack off for the run, review decide2 ce-1)
+	if (want = SpeedNow && !(force && want = 1 && (SpeedSentAt || SpeedSetting())) && !(want > 1 && SpeedBeatOn != 1))
 		return
 	key := SpeedKey(want > 1)
 	;(no input desktop first - before the 400 ms gap and the wait for Win/Alt/Ctrl/Shift: a key Windows drops isn't waited for,
@@ -4885,6 +4903,9 @@ SpeedSetIn(fast, why, force)
 	spWait := A_TickCount
 	while (A_TickCount - spWait < 1000 && (GetKeyState("LWin", "P") || GetKeyState("RWin", "P") || GetKeyState("Alt", "P") || GetKeyState("Ctrl", "P") || GetKeyState("Shift", "P")))
 		Sleep(30)
+	;(the walking key: the heartbeat fresh first - the script speeds the game only while it is)
+	if (want > 1)
+		SpeedBeat(true)
 	Send("{Blind}{" key " down}")
 	Sleep(250)
 	Send("{Blind}{" key " up}")
@@ -4894,12 +4915,150 @@ SpeedSetIn(fast, why, force)
 	WalkLog("speed: " want "x - " key (why != "" ? " (" why ")" : ""))
 	}
 
+;The heartbeat for Cheat Engine's script: SpeedHeartbeat.txt next to PlayerStats.txt (AutoFarmer's folder - the script
+;finds it beside the PlayerStats.txt Setup wrote into it; another folder's script: there too, SpeedBeatOther). The time (Unix seconds) while the game's at the walking speed,
+;again every 2 s (SpeedBeatTick); "off" once it's back at 1x - any 1x SpeedSet decides on: near the goal, a battle round,
+;you playing, F6, the bot stopping (WalkerQuit), an error (BotOnError). The script's walking key speeds a game only while
+;that time is at most 6 s old, and its 2 s timer puts a game it sped back to 1x when it isn't: the bot killed or crashed,
+;or a 1x key Windows dropped (the PC locked, Remote Desktop disconnected), leaves the game sped up 8 s at most - and a
+;key from another program with no bot walking speeds nothing. on: at the walking speed now. Nothing written while
+;nothing's been written this run and the speedhack setting is off (AutoQuester by itself: never). One small file, no waiting
+SpeedBeat(on)
+	{
+	global SpeedBeatOn, SpeedBeatLate ; (v2-only: the port tools don't know them)
+	if (on)
+		{
+		;(the walking key comes right after: the game's speed known again)
+		if (SpeedBeatOn != 1)
+			SetTimer(SpeedBeatTick, 2000)
+		SpeedBeatOn := 1, SpeedBeatLate := 0
+		SpeedBeatWrite(true)
+		return
+		}
+	if (SpeedBeatOn = 0)
+		return
+	;(nothing written yet this run: "off" once, so the script knows this bot has a heartbeat - only with the setting on)
+	if (SpeedBeatOn != 1 && !SpeedSetting())
+		return
+	SetTimer(SpeedBeatTick, 0)
+	SpeedBeatOn := 0, SpeedBeatLate := 0
+	SpeedBeatWrite(false)
+	}
+
+;The heartbeat's 2 s timer: the time again while the game's at the walking speed. "Off" instead once the bot's off (F6 -
+;WalkBotOn) or the game's not at the walking speed by the bot's count (a 1x not through SpeedSet). The last one 5 s ago
+;or more (the bot held up): SpeedBeatLate - the script may have put the game back to 1x meanwhile (SpeedWalking)
+SpeedBeatTick()
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	global SpeedBeatLate ; (v2-only: the port tools don't know it)
+	if (SpeedBeatOn != 1)
+		{
+		SetTimer(SpeedBeatTick, 0)
+		return
+		}
+	if (!V1Gt(SpeedNow, 1) || !WalkBotOn())
+		{
+		SpeedBeat(false)
+		return
+		}
+	if (SpeedBeatAt && A_TickCount - SpeedBeatAt > 5000)
+		SpeedBeatLate := 1
+	SpeedBeatWrite(true)
+	}
+
+;The heartbeat's file written: the time now (on) or "off" - a .tmp moved over it (the script never reads half a line),
+;else straight in (Windows refuses the move while the script has the file open, a moment every 2 s). Can't be written (a
+;full disk, a read-only folder): said in debug.log at most once a minute - the walking key does nothing then, and the
+;bot's turn check, seeing the game at 1x, leaves the speedhack off for the run. True if it was written
+SpeedBeatWrite(on)
+	{
+	global SpeedBeatAt ; (v2-only: the port tools don't know it)
+	static sbwSaid := 0
+	sbwPath := A_ScriptDir "\SpeedHeartbeat.txt"
+	sbwText := on ? DateDiff(A_NowUTC, "19700101000000", "Seconds") " - Wiz-Maxxing walks at the speedhack's walking speed: Cheat Engine's script speeds the game only while this time is at most 6 s old`r`n"
+		: "off - Wiz-Maxxing isn't walking at the speedhack's walking speed: Cheat Engine's script keeps the game at 1x`r`n"
+	;(and beside the PlayerStats.txt Cheat Engine's script reads, when that's another folder's - SpeedBeatOther. Only this
+	;folder's file counts as written)
+	sbwPaths := [sbwPath]
+	sbwOther := SpeedBeatOther()
+	if (sbwOther != "")
+		sbwPaths.Push(sbwOther)
+	sbwOk := false
+	for sbwN, sbwPath in sbwPaths
+		{
+		sbwDone := false
+		try
+			{
+			sbwF := FileOpen(sbwPath ".tmp", "w", "CP0")
+			sbwF.Write(sbwText)
+			sbwF.Close()
+			FileMove(sbwPath ".tmp", sbwPath, 1)
+			sbwDone := true
+			}
+		if (!sbwDone)
+			{
+			try
+				{
+				sbwF := FileOpen(sbwPath, "w", "CP0")
+				sbwF.Write(sbwText)
+				sbwF.Close()
+				sbwDone := true
+				}
+			}
+		if (sbwN = 1)
+			sbwOk := sbwDone
+		}
+	if (sbwOk)
+		SpeedBeatAt := A_TickCount
+	else if (A_TickCount - sbwSaid > 60000)
+		sbwSaid := A_TickCount, WalkLog("speed: the heartbeat for Cheat Engine (SpeedHeartbeat.txt in the bot's AutoFarmer folder) couldn't be written - " (on ? "its walking key does nothing without it" : "its script puts the game back to 1x by itself within 8 s"))
+	return sbwOk
+	}
+
+;Where else the heartbeat goes: beside the PlayerStats.txt written into Cheat Engine's copy of the script (its "local
+;STATS = [==[...]==]" line) when that's another folder's - your install elsewhere, whose Setup put the script in (this
+;folder's Setup leaves it alone then). Its walking key listened to this bot before the heartbeat, and still does - the
+;speed settings that folder's. "" when it's this folder's, or no script, or that folder's gone (AutoQuester by itself, no
+;CheatEngine.ahk: always). Looked at again every 5 minutes (Setup run meanwhile); said once a run, debug.log only
+SpeedBeatOther()
+	{
+	static sboPath := "", sboAt := 0, sboSaid := false
+	if (sboAt && A_TickCount - sboAt < 300000)
+		return sboPath
+	sboAt := A_TickCount, sboPath := ""
+	if (!V1IsFunc("CeDir") || !V1IsFunc("CeScriptPath"))
+		return ""
+	sboCe := %"CeDir"%.Call()
+	if (sboCe = "")
+		return ""
+	sboText := V1FileRead(%"CeScriptPath"%.Call(sboCe), "UTF-8")
+	if (!RegExMatch(sboText, "m)^local STATS = \[==\[(.*?)\]==\]", &sboM))
+		return ""
+	SplitPath(sboM[1], , &sboDir)
+	if (sboDir = "" || !DirExist(sboDir))
+		return ""
+	;(its short (8.3) name, if Setup wrote one in: the long one to compare)
+	sboBuf := Buffer(65536)
+	sboLong := DllCall("GetLongPathNameW", "Str", sboDir, "Ptr", sboBuf, "UInt", 32768) ? StrGet(sboBuf) : sboDir
+	if (RTrim(sboLong, "\") = A_ScriptDir || RTrim(sboDir, "\") = A_ScriptDir)
+		return ""
+	sboPath := RTrim(sboDir, "\") "\SpeedHeartbeat.txt"
+	if (!sboSaid)
+		sboSaid := true, WalkLog("speed: Cheat Engine's Wiz-Maxxing script is another folder's (its Setup put it in, with that folder's speed settings) - the heartbeat is written there too, so its walking key works for this bot. Run Setup.exe from this folder, tick Cheat Engine speedhack, Install, then restart Cheat Engine")
+	return sboPath
+	}
+
 ;Walking: fast - or normal near the goal (no running past an NPC or a door), and for a while after getting round an
 ;obstacle
 SpeedWalking()
 	{
 	if (!SpeedOn())
 		return SpeedSet(0)
+	;(the heartbeat written late while fast - the bot held up 5 s or more: Cheat Engine's script may have put the game
+	;back to 1x by itself, and the turns would be timed for the walking speed. The 1x key, to know - fast again 3 s on)
+	if (SpeedBeatLate && SpeedNow > 1)
+		return SpeedSet(0, "the heartbeat for Cheat Engine came late - its script may have put the game at 1x", true)
 	if (A_TickCount < WkSpeedHold)
 		return SpeedSet(0, "getting round an obstacle")
 	;(a dungeon run, collecting round a spot, a teleport on the game's path walked into - its loading screen - or no
@@ -8114,6 +8273,7 @@ WalkerBlank()
 	global HiddenWalkTime := "", PushHiddenTime := "", LoadSpaceWait := "", LoadSpaceMax := "", GateDist := "", GateWait := "", SigilWait := ""
 	global FastStuckTime := "", StillFrac := "", MemNear := "", MemAhead := "", TurnSettle := "", TransportWait := "", WkAcceptLook := ""
 	global SpeedNow := "", SpeedSentAt := "", WkSpeedHold := "", SpeedSlowDist := "", SpeedSlowUnits := "", SpeedExitUnits := "", SpeedOff := ""
+	global SpeedBeatOn := "", SpeedBeatAt := "", SpeedBeatLate := ""
 	global SpeedOneTries := "", SpeedMiss := "", WkDlgEndAt := "", WkAcceptLooks := "", WkAcceptClicks := "", WkAcceptAt := "", WkGoalZones := "", WkKnownZones := ""
 	global WkZonesFile := "", WkPromptDest := "", WkTransUsed := "", WkTransSeen := "", WkTransStep := "", WkTransStepAt := "", WkWaitWhat := ""
 	global WkPromptUsed := "", WkZoneFrom := "", WkZoneAt := "", WkPressAt := "", DialogQuiet := "", WkQuietUntil := "", WkQuietLogged := ""

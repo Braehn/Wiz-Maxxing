@@ -5253,8 +5253,11 @@ Send("{" speedKeyName " down}")
 Sleep(250)
 Send("{" speedKeyName " up}")
 ;(if Cheat Engine already has it: the game's at that speed now - only with the speedhack setting on. Off, the key is
-;for Cheat Engine's hotkey box, and a walking speed counted then held the mouse's turns back till the next stop)
-if (SpeedSetting())
+;for Cheat Engine's hotkey box, and a walking speed counted then held the mouse's turns back till the next stop. With
+;the bot's script in Cheat Engine - one with the heartbeat - the walking key speeds nothing unless the bot walks fast
+;(SpeedBeat): the speed's left as it was, not counted as the walking speed on a game still at 1x)
+local mskCe := CeDir()
+if (SpeedSetting() && (!fast || mskCe = "" || !InStr(V1FileRead(CeScriptPath(mskCe), "UTF-8"), "SpeedHeartbeat.txt")))
 	SpeedNow := fast ? SpeedFactor() : 1
 SpeedSentAt := A_TickCount
 DebugLog("Speedhack: " speedKeyName " pressed (for Cheat Engine's hotkey box)")

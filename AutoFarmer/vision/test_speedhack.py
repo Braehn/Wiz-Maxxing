@@ -13,7 +13,13 @@ The rule (TODO.md section 2, "The speedhack on the bot's own game window when tw
   above 1x. With no game in front, only the one it sped last. Never a process you opened yourself;
 - the 1x key acts on the process open and never switches the speedhack on (Cheat Engine injects on the first
   speedhack_setSpeed, even a 1x one: that put it into the other account's game);
-- the 2 s timer attaches only: it stays on a running game, and never calls speedhack_*;
+- the 2 s timer attaches: it stays on a running game. Its only speedhack_* (v1.14.9) is the heartbeat's 1x, the 1x
+  key's own guarded one;
+- v1.14.9 (review gap1-1, gap1-4, gap1-6): the walking key speeds a game only while the bot's heartbeat
+  (SpeedHeartbeat.txt beside PlayerStats.txt - Walker.ahk SpeedBeat) holds a time at most 6 s old; the timer puts a game
+  the script sped back to 1x when that time is older, or the file says "off" (or the setting's off) for 2 s with no 1x
+  key - said once in a box. No heartbeat ever: a bot older than v1.14.9, or none - the walking key does nothing, said
+  once;
 - nothing comes up by itself: no print() (it opens Cheat Engine's Lua Engine window), every callback through try().
 
 The fake Cheat Engine follows Cheat Engine's source (master ec45d5f; 7.5 the same on these paths):
@@ -46,6 +52,7 @@ LUA = os.environ.get('WIZ_MAXXING_LUA') or os.path.join(ROOT, 'CheatEngine', 'wi
 CE_AHK = os.path.join(ROOT, 'CheatEngine.ahk')
 SETUP_AHK = os.path.join(ROOT, 'Setup.ahk')
 BOT_AHK = os.path.join(AF, 'Autofarmer.ahk')
+WALKER_AHK = os.path.join(ROOT, 'AutoQuester', 'Walker.ahk')
 
 sys.path.insert(0, HERE)
 import test_ahk_names as tan            # noqa: E402  (its AutoHotkey function finder)
@@ -345,9 +352,18 @@ function createTimer(...)
   return t
 end
 
+-- (showMessage waits for OK, and Cheat Engine's message loop runs the timer and the keys meanwhile: ce.onBox, set by a
+-- test, runs once while the box is up - a key or a tick then)
 function showMessage(s)
   note("box")
   ce.boxes[#ce.boxes + 1] = tostring(s)
+  local f = ce.onBox
+  if f ~= nil then
+    ce.onBox = nil
+    local w = ce.where
+    f(s)
+    ce.where = w
+  end
 end
 
 function messageDialog(s, ...)
@@ -488,20 +504,38 @@ function ce.userSpeed(x)
   end)
   ce.where = w
 end
+
+-- the clock: os.time() as the test sets it (ce.now), the bot's heartbeat compared with it
+local realTime = os.time
+os.time = function(t)
+  if t == nil and ce.now ~= nil then
+    return ce.now
+  end
+  return realTime(t)
+end
 '''
 
 
 class Rig:
-    """one Cheat Engine session with the script loaded, the processes around it, and the bot's keys"""
+    """one Cheat Engine session with the script loaded, the processes around it, and the bot's keys - and the bot's
+    heartbeat as Walker.ahk SpeedBeat writes it: the time before its walking key and again every 2 s while it walks fast
+    (each tick is 2 s, the bot's timer first), "off" before its 1x key. bot: 'on' (this version), 'gone' (killed or
+    crashed: nothing written any more), 'old' (a bot older than the heartbeat: never writes one)"""
 
-    def __init__(self, tc, games=(), front=EXPLORER, stats=None, start=True):
+    NOW = 1800000000                             # the clock at the start (Unix seconds)
+
+    def __init__(self, tc, games=(), front=EXPLORER, stats=None, start=True, bot='on'):
         self.tc = tc
         self.L = lua53.LuaRuntime()
         self.L.execute(FAKE_CE)
         self.ce = self.L.globals().ce
+        self.ce.now = self.NOW
+        self.bot = bot
+        self.bot_fast = False                    # the bot's count: walking at the walking speed
         self.dir = tempfile.mkdtemp(prefix='wm_speedhack_')
         tc.addCleanup(shutil.rmtree, self.dir, True)
         self.stats = os.path.join(self.dir, 'PlayerStats.txt')
+        self.beat_file = os.path.join(self.dir, 'SpeedHeartbeat.txt')
         self.set_stats(stats or 'speedhack:1\r\nspeedfactor:2\r\nspeedkeyfast:2\r\nspeedkeynormal:1\r\n')
         self.factor = 2
         self.walked = set()
@@ -517,6 +551,25 @@ class Rig:
     def set_stats(self, text):
         with open(self.stats, 'w', newline='') as f:
             f.write(text)
+
+    def write_beat(self, text):
+        """the heartbeat file as the bot leaves it (SpeedBeatWrite: one line, CRLF)"""
+        with open(self.beat_file, 'w', newline='') as f:
+            f.write(text)
+
+    def beat(self, on=True):
+        """the bot's heartbeat: the time now (on) or "off" - nothing from a bot gone or older"""
+        if self.bot == 'on':
+            self.write_beat(('%d - Wiz-Maxxing walks fast\r\n' % self.ce.now) if on
+                            else "off - Wiz-Maxxing isn't walking fast\r\n")
+
+    def bot_dies(self):
+        """the bot killed or crashed: its heartbeat file left as it was, nothing written any more"""
+        self.bot = 'gone'
+
+    def later(self, s):
+        """time passes, no tick"""
+        self.ce.now = self.ce.now + s
 
     def start(self):
         """Cheat Engine starts: its autorun runs the script, the way Setup put it there (PlayerStats.txt written in)"""
@@ -562,7 +615,11 @@ class Rig:
         self.ce.fault[name] = n
 
     def tick(self, n=1):
+        """2 s: the bot's heartbeat timer (while it walks fast), then Cheat Engine's"""
         for _ in range(n):
+            self.later(2)
+            if self.bot_fast:
+                self.beat()
             self.ce.tick()
 
     # -- the bot's keys
@@ -570,14 +627,26 @@ class Rig:
         """the bot walks the Wizard101 window in front (it presses the walking key only then)"""
         self.front(pid)
         self.walked.add(pid)
-        return self.ce.press(key)
+        return self.walk_key(key)
 
     def walk_key(self, key=F14):
-        """the walking key with whatever is in front (the tray's "press its walking key", focus moved meanwhile)"""
+        """the bot's walking key with whatever is in front by Cheat Engine's poll (focus moved meanwhile): its
+        heartbeat written first"""
+        self.beat()
+        self.bot_fast = True
         return self.ce.press(key)
 
-    def onex(self, why='', key=F13):
-        """the 1x key - a battle round, you playing, bot off, the bot's stop - with whatever is in front"""
+    def stray_key(self, key=F14):
+        """the walking key from another program (a macro key, a mouse's side button, push-to-talk): no heartbeat"""
+        return self.ce.press(key)
+
+    def onex(self, why='', key=F13, lost=False):
+        """the 1x key - a battle round, you playing, bot off, the bot's stop - with whatever is in front: "off" written
+        first. lost: Windows dropped the key (the PC locked, Remote Desktop disconnected)"""
+        self.beat(False)
+        self.bot_fast = False
+        if lost:
+            return 0
         return self.ce.press(key)
 
     # -- what happened
@@ -645,8 +714,10 @@ class Rig:
         if boxes is not None:
             tc.assertEqual(len(self.lua_list('boxes')), boxes, self.lua_list('boxes'))
         tc.assertEqual(self.lua_list('forbidden'), [], 'calls the script never makes')
-        bad = [e for e in self.log() if e['kind'] in ('set', 'get') and e['where'] != 'key']
-        tc.assertEqual(bad, [], "speedhack_* outside a key's callback (the timer's or the load's)")
+        # (the timer: only the heartbeat's 1x - a game this script sped, set back to 1x, never an activation)
+        bad = [e for e in self.log() if e['kind'] in ('set', 'get', 'activate') and e['where'] not in ('key', 'user')
+               and not (e['where'] == 'timer' and (e['kind'] == 'get' or (e['kind'] == 'set' and e['x'] == 1)))]
+        tc.assertEqual(bad, [], "speedhack_* outside a key's callback (the load's, or the timer's other than a 1x)")
         tc.assertEqual([e for e in self.log() if e['kind'] == 'open' and e['arg'] != 'number'], [],
                        'openProcess gets a pid (a string is a process name to Cheat Engine)')
         stray = set(self.activations()) - self.walked - self.yours
@@ -891,18 +962,263 @@ class Scenarios(unittest.TestCase):
         r.assert_clean()
 
     def test_bot_crash_at_2x_then_a_new_run(self):
+        """v1.14.9 (review gap1-4, gap1-6): no longer left fast till the next run - its heartbeat stops, and the
+        script's timer puts the game back to 1x once its time is more than 6 s old"""
         r = self.rig([M], M)
         r.walk(M)
+        r.bot_dies()
         r.launch(O, front=False)
         r.tick(3)
         self.assertEqual(r.opened(), M, 'the timer keeps a running game')
-        r.assert_speeds({M: 2, O: 1}, 'the bot killed at 2x: left fast till its next run')
+        r.assert_speeds({M: 2, O: 1}, 'the bot killed at 2x: fast for its heartbeat\'s 6 s')
+        r.tick()
+        r.assert_speeds({M: 1, O: 1}, 'its heartbeat 8 s old: back to 1x by itself')
+        boxes = r.lua_list('boxes')
+        self.assertEqual(len(boxes), 1, boxes)
+        self.assertIn('heartbeat stopped', boxes[0])
+        r.tick(3)
+        r.bot = 'on'
         r.onex('the new run: a battle round')
-        r.assert_speeds({M: 1, O: 1}, "the next run's first 1x resets it")
+        r.assert_speeds({M: 1, O: 1})
         r.walk(M)
         r.assert_speeds({M: 2, O: 1})
         r.onex()
         self.assertNotIn(O, r.opens())
+        r.assert_clean(boxes=1)
+
+    # -- the bot's heartbeat (v1.14.9: review gap1-1, gap1-4, gap1-6) ----------------------------------------------
+    def test_heartbeat_fresh_the_walking_key_speeds(self):
+        """the bot walking: its heartbeat every 2 s keeps the game fast for as long as it walks"""
+        r = self.rig([M], M)
+        r.walk(M)
+        r.tick(15)
+        r.assert_speeds({M: 2}, 'a 30 s walk, its heartbeat fresh throughout')
+        r.onex('near the goal')
+        r.assert_speeds({M: 1})
+        r.tick(5)
+        r.walk(M)
+        r.assert_speeds({M: 2}, 'walking again')
+        r.assert_clean()
+
+    def test_heartbeat_stale_a_key_from_another_program(self):
+        """the bot killed at 2x (its last time stays in the file): back to 1x within 8 s, and a walking key from
+        another program after that speeds nothing - the heartbeat's too old"""
+        r = self.rig([M], M)
+        r.walk(M)
+        r.bot_dies()
+        r.later(5)
+        self.assertEqual(r.stray_key(), 1)
+        r.assert_speeds({M: 2}, 'within 6 s: as it was')
+        r.tick(2)
+        r.assert_speeds({M: 1}, 'its time 9 s old at the timer: 1x')
+        at = r.mark()
+        r.stray_key()
+        r.tick(5)
+        r.stray_key()
+        self.assertEqual(r.sets(at), [], 'a key from another program sped the game with no fresh heartbeat')
+        r.assert_speeds({M: 1})
+        self.assertEqual(r.activations(), {M: 1})
+        r.assert_clean(boxes=1)
+
+    def test_heartbeat_off_a_key_from_another_program(self):
+        """the bot off (F6), quit or standing: "off" in the file - a walking key from another program does nothing,
+        and no box (a bot with a heartbeat is there)"""
+        r = self.rig([M], M)
+        r.walk(M)
+        r.onex('bot off')
+        r.assert_speeds({M: 1})
+        at = r.mark()
+        for _ in range(3):
+            r.stray_key()
+            r.tick()
+        self.assertEqual(r.sets(at), [])
+        r.assert_speeds({M: 1})
+        r.assert_clean()
+
+    def test_heartbeat_off_then_the_1x_key_after_a_tick(self):
+        """the bot's "off" and its 1x key 250 ms apart, the timer between them: given 2 s - the 1x key sets it, no box"""
+        r = self.rig([M], M)
+        r.walk(M)
+        r.beat(False)
+        r.bot_fast = False
+        r.tick()
+        r.assert_speeds({M: 2}, 'not set back at once: its 1x key follows')
+        r.onex('a battle round')
+        r.assert_speeds({M: 1})
+        r.tick(4)
+        r.assert_clean()
+
+    def test_heartbeat_off_the_1x_key_lost(self):
+        """the PC locked or Remote Desktop disconnected while the bot walks fast: its "off" written, the 1x key dropped
+        by Windows (SpeedSet still writes "off" with no input desktop) - the timer sets it back 2 s on, said once"""
+        r = self.rig([M, O], M)
+        r.walk(M)
+        r.onex('stopped', lost=True)
+        r.tick()
+        r.assert_speeds({M: 2, O: 1}, 'the first tick that reads "off": 2 s for the 1x key')
+        r.tick()
+        r.assert_speeds({M: 1, O: 1}, 'no 1x key 2 s on: back to 1x by itself')
+        boxes = r.lua_list('boxes')
+        self.assertEqual(len(boxes), 1, boxes)
+        self.assertIn("1x key didn't come", boxes[0])
+        r.walk(M)
+        r.onex(lost=True)
+        r.tick(2)
+        r.assert_speeds({M: 1, O: 1}, 'again')
+        self.assertEqual(len(r.lua_list('boxes')), 1, 'said once')
+        self.assertNotIn(O, r.activations())
+        r.assert_clean(boxes=1)
+
+    def test_heartbeat_box_open_the_walking_key_meanwhile(self):
+        """the timer's box (the 1x key lost on a locked PC) still up when you're back and the bot walks fast again -
+        the walking key, through Cheat Engine's message loop, while the box waits for OK: the game it sped then still
+        counts as sped after OK, so the bot killed later at 2x is still set back to 1x (review decide2 ce-2)"""
+        r = self.rig([M], M)
+        r.walk(M)
+        r.onex('stopped', lost=True)
+        r.tick()
+
+        def meanwhile(_text):
+            r.walk_key()
+        r.ce.onBox = meanwhile
+        r.tick()
+        self.assertEqual(len(r.lua_list('boxes')), 1, 'the box came')
+        self.assertIsNone(r.ce.onBox, 'the walking key ran while it was up')
+        r.assert_speeds({M: 2}, 'sped again while the box was up')
+        r.bot_dies()
+        r.tick(5)
+        r.assert_speeds({M: 1}, 'the bot killed at 2x after OK: back to 1x by itself')
+        r.assert_clean(boxes=1)
+
+    def test_locked_pc_then_fast_again_the_bots_side(self):
+        """the bot's side (Walker.ahk SpeedSetIn, as BotSide pins it): a 1x lost on a locked PC writes "off" and
+        leaves its count fast, the script sets the game back to 1x itself - and once input works again the next
+        walking decision sends the walking key, the heartbeat fresh first, though its count is fast already
+        (review decide2 ce-1)"""
+        r = self.rig([M], M)
+        bot = {'now': 1, 'beat_on': -1, 'locked': False, 'keys': []}
+
+        def speed_set(fast):
+            want = r.factor if fast else 1
+            if want == 1 and bot['beat_on'] != 0:
+                r.beat(False)
+                r.bot_fast = False
+                bot['beat_on'] = 0
+            if want == bot['now'] and not (want > 1 and bot['beat_on'] != 1):
+                return
+            if bot['locked']:
+                return
+            bot['now'] = want
+            bot['keys'].append(want)
+            if want > 1:
+                bot['beat_on'] = 1
+                r.walk_key()
+            else:
+                r.ce.press(F13)
+        r.walked.add(M)
+        speed_set(True)
+        r.assert_speeds({M: 2})
+        bot['locked'] = True
+        speed_set(False)
+        r.tick(2)
+        r.assert_speeds({M: 1}, 'the 1x key lost: set back by the script')
+        self.assertEqual(bot['now'], 2, "the bot's count still fast")
+        bot['locked'] = False
+        speed_set(True)
+        self.assertEqual(bot['keys'], [2, 2], 'the walking key again once input works')
+        self.assertEqual(bot['beat_on'], 1)
+        r.assert_speeds({M: 2}, 'fast again: the heartbeat fresh')
+        r.tick(3)
+        r.assert_speeds({M: 2}, 'and kept fresh by its timer')
+        r.assert_clean(boxes=1)
+
+    def test_heartbeat_missing_an_older_bot(self):
+        """a bot older than the heartbeat (none written at all) or no bot: the walking key does nothing, said once in
+        a box - that the bot must be this version"""
+        r = self.rig([M], M, bot='old')
+        r.walk(M)
+        r.tick(2)
+        r.walk(M)
+        self.assertEqual(r.sets(), [], 'sped with no heartbeat')
+        self.assertEqual(r.activations(), {})
+        r.assert_speeds({M: 1})
+        boxes = r.lua_list('boxes')
+        self.assertEqual(len(boxes), 1, boxes)
+        self.assertTrue(boxes[0].startswith(BOX), boxes)
+        self.assertIn('v1.14.9', boxes[0])
+        self.assertIn('SpeedHeartbeat.txt', boxes[0])
+        r.onex()
+        self.assertEqual(r.sets(), [], 'the 1x key: nothing sped, nothing to set')
+        r.walked.discard(M)
+        r.assert_clean(boxes=1)
+
+    def test_heartbeat_missing_then_the_new_bot(self):
+        """updated while Cheat Engine runs: the first heartbeat counts at once"""
+        r = self.rig([M], M, bot='old')
+        r.walk(M)
+        r.assert_speeds({M: 1})
+        r.bot = 'on'
+        r.walk(M)
+        r.assert_speeds({M: 2}, 'the new bot: its heartbeat fresh')
+        r.onex()
+        r.assert_speeds({M: 1})
+        r.assert_clean(boxes=1)
+
+    def test_heartbeat_setting_switched_off_while_fast(self):
+        """the speedhack setting switched off with the game fast and no 1x after it: set back 2 s on, said once; the
+        walking key does nothing then, heartbeat or not (review gap1-6's rest)"""
+        r = self.rig([M], M)
+        r.walk(M)
+        r.set_stats('speedhack:0\r\nspeedfactor:2\r\nspeedkeyfast:2\r\nspeedkeynormal:1\r\n')
+        r.tick()
+        r.assert_speeds({M: 2}, '2 s for the bot\'s own 1x')
+        r.tick()
+        r.assert_speeds({M: 1}, 'set back by itself')
+        boxes = r.lua_list('boxes')
+        self.assertEqual(len(boxes), 1, boxes)
+        self.assertIn('setting was switched off', boxes[0])
+        at = r.mark()
+        r.walk(M)
+        self.assertEqual(r.sets(at), [], 'the walking key with the setting off')
+        r.assert_clean(boxes=1)
+
+    def test_heartbeat_half_written_keeps_the_last(self):
+        """a line that isn't a time or "off" (or no file: the bot moving a new one in) leaves the one read last"""
+        r = self.rig([M], M)
+        r.walk(M)
+        r.bot_dies()
+        r.write_beat('')
+        r.tick()
+        r.assert_speeds({M: 2}, 'an empty file: the time read last, 2 s old')
+        os.remove(r.beat_file)
+        r.tick()
+        r.assert_speeds({M: 2}, 'no file: the same, 4 s old')
+        r.write_beat('x7')
+        r.tick()
+        r.assert_speeds({M: 2}, '6 s old')
+        r.tick()
+        r.assert_speeds({M: 1}, '8 s old: stale')
+        r.assert_clean(boxes=1)
+
+    def test_heartbeat_clock_far_off(self):
+        """a time far in the future (the PC's clock set back since) is no fresher than one far in the past"""
+        r = self.rig([M], M)
+        r.write_beat('%d - Wiz-Maxxing walks fast\r\n' % (r.ce.now + 3600))
+        self.assertEqual(r.stray_key(), 1)
+        r.assert_speeds({M: 1})
+        r.assert_clean()
+
+    def test_heartbeat_stale_game_exited_meanwhile(self):
+        """the sped game gone and another attached by the timer when the heartbeat goes stale: nothing to set back,
+        nothing put into the other"""
+        r = self.rig([M, O], M)
+        r.walk(M)
+        r.bot_dies()
+        r.close(M, front=O)
+        r.tick(6)
+        self.assertEqual(r.opened(), O)
+        r.assert_speeds({O: 1})
+        self.assertNotIn(O, r.activations())
         r.assert_clean()
 
     def test_cheat_engine_crash_at_2x_then_started_again(self):
@@ -1424,7 +1740,8 @@ def read_text(path):
 
 
 class ScriptText(unittest.TestCase):
-    """the order inside the walking key, the 1x key's guard, a timer that sets no speed, every callback through
+    """the order inside the walking key, the 1x key's guard, a timer that sets no speed but the heartbeat's guarded 1x,
+    the heartbeat beside PlayerStats.txt and looked at before the walking speed, every callback through
     try(), no print(), nothing written - read from the text, no Lua needed (the keys found as bindKeys makes them:
     createHotkey(..., fast) and createHotkey(..., normal))"""
 
@@ -1479,14 +1796,25 @@ class ScriptText(unittest.TestCase):
         self.assertNotRegex(t, r'\bopenProcess\(|\bwm\.factor\b')
 
     def test_the_timer_sets_no_speed(self):
+        """the timer sets no speed but the heartbeat's guarded 1x (the 1x key's own way: never an activation)"""
         m = re.search(r'\.OnTimer\s*=', self.lua.code)
         self.assertIsNotNone(m)
         rng = self.lua.function_arg(m.end(), self.lua.code.index('\n', m.end()))
         self.assertIsNotNone(rng, 'OnTimer is a function')
         t = self.lua.expand(*rng, hide=True)
-        # (a speed set on the timer could run a key's callback in the middle of it: Cheat Engine 7.4 / 7.5's
-        # activation waits with CheckSynchronize on the main thread)
-        self.assertNotRegex(t, r'\bspeedhack_', 'the timer calls speedhack_*')
+        # (an activation on the timer could run a key's callback in the middle of it: Cheat Engine 7.4 / 7.5's
+        # activation waits with CheckSynchronize on the main thread. A 1x on a speedhack already on - getSpeed() ~= 1:
+        # it's made - is no activation)
+        calls = re.findall(r'\bspeedhack_\w+\s*\([^)]*\)', t)
+        self.assertTrue(calls, "the heartbeat's 1x on the timer")
+        self.assertEqual(set(re.sub(r'\s+', '', c) for c in calls), {'speedhack_getSpeed()', 'speedhack_setSpeed(1)'},
+                         'the timer sets a speed other than 1x')
+        for s in re.finditer(r'\bspeedhack_setSpeed\(\s*1\s*\)', t):
+            cond = t[:s.start()][t[:s.start()].rfind('if '):]
+            self.assertRegex(cond, r'speedhack_getSpeed\(\)\s*~=\s*1\b', "the timer's 1x can switch the speedhack on")
+        self.assertIn('beatCheck', self.lua.funcs)
+        self.assertRegex(self.lua.expand(*self.lua.funcs['beatCheck']), r'getOpenedProcessHandle\(\)\s*==\s*0',
+                         "the heartbeat's 1x with nothing usable open")
         self.assertIn('attach', self.lua.funcs)
         self.assertNotRegex(self.lua.expand(*self.lua.funcs['attach']), r'\bspeedhack_')
         self.assertRegex(self.lua.expand(*self.lua.funcs['attach']), r'\bgetProcessIDFromProcessName\(')
@@ -1518,6 +1846,26 @@ class ScriptText(unittest.TestCase):
         head = re.match(r'(?:--[^\n]*\n)+', read_text(LUA)).group(0)
         self.assertRegex(head, r'(?i)\bin front\b', 'the window in front at the walking key')
         self.assertRegex(head, r'(?i)walking key')
+        self.assertRegex(head, r'(?i)heartbeat')
+
+    def test_the_heartbeat_beside_playerstats(self):
+        """the bot's heartbeat file in PlayerStats.txt's folder (Setup wrote that path in - its short name too), by
+        the name the bot writes (Walker.ahk SpeedBeatWrite), and its age kept short"""
+        self.assertRegex(self.lua.plain, r'\bBEAT\s*=\s*\(STATS:match\("\^\(\.\*\[\\\\/\]\)"\)\s*or\s*""\)\s*\.\.\s*'
+                                         r'"SpeedHeartbeat\.txt"')
+        age = re.search(r'\bBEAT_AGE\s*=\s*(\d+)', self.lua.plain)
+        self.assertIsNotNone(age)
+        self.assertTrue(4 <= int(age.group(1)) <= 10, age.group(0))
+        f = ahk_function(WALKER_AHK, 'SpeedBeatWrite')
+        self.assertIsNotNone(f, 'Walker.ahk: SpeedBeatWrite()')
+        self.assertIn('A_ScriptDir "\\SpeedHeartbeat.txt"', '\n'.join(ahk_uncomment(c) for c in f[0]))
+
+    def test_walking_key_needs_the_heartbeat(self):
+        t = self.key_text('fast')
+        beat = re.search(r'\bmath\.abs\(os\.time\(\)\s*-\s*wm\.beat\)\s*<=\s*BEAT_AGE', t)
+        self.assertIsNotNone(beat, "the walking key doesn't look at the heartbeat's age")
+        sp = re.compile(r'\bspeedhack_setSpeed\(').search(t)
+        self.assertLess(beat.start(), sp.start(), 'the heartbeat looked at before any speed')
 
 
 # -- static pins on the bot's side ------------------------------------------------------------------------------------
@@ -1616,6 +1964,90 @@ class BotSide(unittest.TestCase):
         first = min(i for i, c in enumerate(code) if not re.match(r'\s*static\b', c)
                     and any(re.search(r'(?i)\b%s\b' % s, c) for s in once))
         self.assertLessEqual(first, line[0], 'the flag tested before the note')
+
+    def test_the_heartbeat_in_speedset(self):
+        """Walker.ahk SpeedSetIn: "off" written for every 1x it decides on - before its early return (at 1x already by
+        its count) and before the no-input-desktop return (a key Windows drops: the script sets the game back itself);
+        the time written right before the walking key goes down"""
+        f = ahk_function(WALKER_AHK, 'SpeedSetIn')
+        self.assertIsNotNone(f, 'Walker.ahk: SpeedSetIn()')
+        code = [ahk_uncomment(c) for c in f[0]]
+
+        def first(pat):
+            hits = [i for i, c in enumerate(code) if re.search(pat, c)]
+            self.assertTrue(hits, pat)
+            return hits[0]
+        off = first(r'\bSpeedBeat\(false\)')
+        self.assertRegex(code[off - 1], r'if \(want = 1\)')
+        self.assertLess(first(r'\bwant := 1, why :='), off, 'the 1x the walk check decides on too')
+        self.assertLess(off, first(r'^\s*return\s*$'), 'before the early return')
+        self.assertLess(off, first(r'OpenInputDesktop'))
+        on = first(r'\bSpeedBeat\(true\)')
+        self.assertRegex(code[on - 1], r'if \(want > 1\)')
+        self.assertLess(on, first(r'\{" key " down\}'), 'the heartbeat before the walking key')
+        self.assertGreater(on, first(r'OpenInputDesktop'))
+
+    def test_the_heartbeat_timer(self):
+        """its 2 s timer: a thread of its own (V1Thread first), off once the bot's off or not fast, and the late
+        heartbeat answered by a forced 1x while walking (SpeedWalking)"""
+        f = ahk_function(WALKER_AHK, 'SpeedBeatTick')
+        self.assertIsNotNone(f)
+        code = [c for c in f[1] if c.strip() not in ('', '{')]
+        self.assertRegex(code[0], r'^\s*local v1Keep := V1Thread\(\)')
+        body = '\n'.join(code)
+        self.assertRegex(body, r'!V1Gt\(SpeedNow, 1\) \|\| !WalkBotOn\(\)')
+        self.assertRegex(body, r'\bSpeedBeat\(false\)')
+
+        def raw(name):
+            return '\n'.join(ahk_uncomment(c) for c in ahk_function(WALKER_AHK, name)[0])
+        beat = raw('SpeedBeat')
+        self.assertRegex(beat, r'SetTimer\(SpeedBeatTick, 2000\)')
+        self.assertRegex(beat, r'SetTimer\(SpeedBeatTick, 0\)')
+        self.assertRegex(beat, r'SpeedBeatOn != 1 && !SpeedSetting\(\)', 'no file without the setting (AutoQuester)')
+        self.assertRegex(raw('SpeedWalking'),
+                         r'if \(SpeedBeatLate && SpeedNow > 1\)\s*return SpeedSet\(0, "[^"]*", true\)')
+        self.assertRegex(raw('WalkerQuit'), r'\bSpeedSet\(0, "[^"]*", true\)', 'the bot stopping: its 1x and "off"')
+        write = raw('SpeedBeatWrite')
+        self.assertRegex(write, r'DateDiff\(A_NowUTC, "19700101000000", "Seconds"\)', 'Unix seconds, as os.time()')
+        self.assertRegex(write, r'FileMove\(sbwPath "\.tmp", sbwPath, 1\)', 'a .tmp moved over it')
+        self.assertNotRegex(write, r'\bV1Do\(|ErrorLevel', "the heartbeat leaves the caller's ErrorLevel alone")
+
+    def test_fast_again_with_the_heartbeat_off(self):
+        """SpeedSetIn's early return (at that speed already by its count) never skips a walking key while the
+        heartbeat isn't on - the model test_locked_pc_then_fast_again_the_bots_side runs (review decide2 ce-1)"""
+        f = ahk_function(WALKER_AHK, 'SpeedSetIn')
+        self.assertIsNotNone(f)
+        code = [ahk_uncomment(c) for c in f[0]]
+        early = [c for c in code if re.search(r'^\s*if \(want = SpeedNow\b', c)]
+        self.assertEqual(len(early), 1, early)
+        self.assertIn('&& !(want > 1 && SpeedBeatOn != 1))', early[0])
+        beat = [ahk_uncomment(c) for c in ahk_function(WALKER_AHK, 'SpeedBeat')[0]]
+        self.assertTrue(any(re.search(r'SpeedBeatOn := 1\b', c) for c in beat), 'on: SpeedBeatOn 1')
+        self.assertTrue(any(re.search(r'SpeedBeatOn := 0\b', c) for c in beat), 'off: SpeedBeatOn 0')
+
+    def test_the_heartbeat_for_another_folders_script(self):
+        """Cheat Engine's script another folder's (your install elsewhere - Setup leaves it): the heartbeat written
+        beside the PlayerStats.txt in its STATS line too, found by the line CeScriptText writes (review decide2 ce-3).
+        Through V1IsFunc: AutoQuester by itself has no CheatEngine.ahk"""
+        f = ahk_function(WALKER_AHK, 'SpeedBeatOther')
+        self.assertIsNotNone(f, 'Walker.ahk: SpeedBeatOther()')
+        raw = '\n'.join(ahk_uncomment(c) for c in f[0])
+        self.assertRegex(raw, r'!V1IsFunc\("CeDir"\) \|\| !V1IsFunc\("CeScriptPath"\)')
+        self.assertNotRegex(raw, r'(?<![%"])\bCe(Dir|ScriptPath)\(', 'only through %"name"%.Call')
+        m = re.search(r'RegExMatch\(sboText, "m\)(.*?)", &sboM\)', raw)
+        self.assertIsNotNone(m)
+        pat = m.group(1).replace('""', '"')
+        with open(LUA, encoding='utf-8', newline='') as fh:
+            text = fh.read()
+        stats = 'C:\\Users\\You\\Wiz-Maxxing (old)\\AutoFarmer\\PlayerStats.txt'
+        found = re.search('(?m)' + pat, text.replace('[[PLAYERSTATS]]', '[==[' + stats + ']==]'))
+        self.assertIsNotNone(found, 'the line CeScriptText writes in')
+        self.assertEqual(found.group(1), stats)
+        self.assertRegex(raw, r'GetLongPathNameW', 'a short (8.3) name Setup wrote in compared by its long name')
+        self.assertNotRegex(raw, r'WalkLog\([^)]*\b(sbo\w+|A_ScriptDir)\b', 'no path in debug.log')
+        write = '\n'.join(ahk_uncomment(c) for c in ahk_function(WALKER_AHK, 'SpeedBeatWrite')[0])
+        self.assertRegex(write, r'\bSpeedBeatOther\(\)')
+        self.assertRegex(write, r'if \(sbwN = 1\)\s*sbwOk := sbwDone', 'only its own file counts as written')
 
     def test_the_bots_folder_not_through_dotdot(self):
         """CeScriptText writes <folder>\\AutoFarmer\\PlayerStats.txt into the text: from the bot (AutoFarmer\\), its

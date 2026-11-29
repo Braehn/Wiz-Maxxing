@@ -331,7 +331,9 @@ class KeepYourData(unittest.TestCase):
         harness = (HARNESS.replace('@ROOT@', tmp).replace('@SUCOPYMINE@', p('sucopymine.ahk'))
                    .replace('@UPDATER@', UPDATER_AHK).replace('@V1COMPAT@', V1COMPAT_AHK))
         with open(p('harness.ahk'), 'w', encoding='utf-8', newline='') as f:
-            f.write(harness.replace('\n', '\r\n'))
+            # (warnings to stdout first: a #Warn warning is a MessageBox on the user's desktop by default, even with
+            # /ErrorStdOut and no window - 2026-11-28, the user's screenshot)
+            f.write(('#Warn VarUnset, StdOut\n#Warn Unreachable, StdOut\n' + harness).replace('\n', '\r\n'))
         #(the update that fails partway: Spells.ahk held open by "a running program", Draw.ahk read-only - copying
         #over it fails, so it's moved out of the way)
         draw = p('fail', 'AutoFarmer', 'Draw.ahk')

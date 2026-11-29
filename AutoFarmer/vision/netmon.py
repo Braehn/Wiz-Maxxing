@@ -7,7 +7,7 @@
     the way in, as party.py does.
   * Each listens on that port (UDP) for the others', and serves them on it (TCP - a server of its own, only for private
     addresses; none of the helper's other requests can be reached from the network):
-      GET /net/log?n=        the last lines of its debug.log
+      GET /net/log?lines=    the last lines of its debug.log (n= from a version before it)
       GET /net/snap          a picture of its game - taken only while Wizard101 is the window in front (AutoFarmer
                              says, every 2 s): nothing else on its screen is ever sent
       GET /net/cmd?...       a command - bot on, bot off, Play for me off, restart - taken only with the network PIN
@@ -15,12 +15,17 @@
                              over the command, the bot it's for, the time and a nonce - 2 minutes old at most, each nonce
                              once). AutoFarmer picks it up at its next /net
   * Play for me can only be switched OFF from the network: on only at that PC (its button - your say-so).
-  * /net/log and /net/snap are answered to any private address, no PIN asked (the Network tab's view - the PIN guards
-    commands only). Wrong PINs: a few from one address - or more from all - in BAD_PIN_S and commands are refused till
-    they've aged out (a PIN can't be guessed by trying them all).
+  * /net/log and /net/snap: with a PIN set, only signed with it as a command is ('log' / 'snap' for the command) - with
+    none (0), answered to any private address as before. Wrong PINs - on a command, a log or a picture: a few from one
+    address - or more from all - in BAD_PIN_S and all three are refused till they've aged out (a PIN can't be guessed by
+    trying them all).
+  * The key the PIN signs with is PBKDF2 of it (KEY_ROUNDS rounds, made once per PIN): one signed request overheard
+    can't be tried against every PIN quickly. Versions before it signed with SHA-256 of the PIN: a request signed that
+    way, or an answer without NET_HEADER, is said as "the other PC's version doesn't match - update both".
 Never sent: the game's login, anything from Credential Manager, the GitHub token, the Discord webhook, the PIN itself.
 The log lines sent have the Windows account's own folder taken out (C:\\Users\\<name> - USERPROFILE - sent as
 %USERPROFILE%)."""
+import functools
 import hashlib
 import hmac
 import http.client
@@ -49,9 +54,15 @@ BOTS = ('on', 'off', 'standby')
 MAX_PEERS = 32          # bots kept from the beacons (more: one gone quiet makes room, else the new one isn't kept)
 BAD_PIN_S = 600.0       # wrong PINs counted this long (s)...
 BAD_PIN_IP = 5          # ...this many from one address - or...
-BAD_PIN_ALL = 20        # ...this many from all of them -: every command refused till they're older (tries meanwhile not counted)
+BAD_PIN_ALL = 20        # ...this many from all of them -: every command, log and picture refused till they're older (tries meanwhile not counted)
 BAD_PIN_KEEP = 256      # the wrong tries remembered at most
 HTTP_TIMEOUT = 3.0      # s a network client has to send its request (one that sends nothing doesn't hold a thread for good)
+KEY_SALT = b'wiz-maxxing-net'
+KEY_ROUNDS = 200000     # PBKDF2's rounds for the PIN's key (~60 ms once per PIN here; each guess at a PIN as slow)
+NET_HEADER = 'X-Wiz-Maxxing-Net'    # on every answer of this version's server (an older one's: none)
+NET_VER = '2'
+OLD_VERSION = 'the other PC\'s version doesn\'t match - update both'
+NEED_PIN = 'the network PIN is needed (the same on both PCs) - set already? %s' % OLD_VERSION
 # the account's own folder in a log line - C:\Users\<name>, its \ doubled or not
 USER_DIR_RE = re.compile(r'(?i)\b[a-z]:\\{1,2}users\\{1,2}[^\\/:*?"<>|\r\n,()]+')
 
@@ -118,12 +129,33 @@ def private(ip):
     return a.is_private or a.is_loopback
 
 
+@functools.lru_cache(maxsize=8)
 def _key(pin):
+    """the key the network PIN signs with (PBKDF2-HMAC-SHA256, KEY_ROUNDS rounds - made once per PIN: an overheard
+    request tried against PIN after PIN costs that much each, as party.py's secret)"""
+    return hashlib.pbkdf2_hmac('sha256', str(int(pin)).encode('ascii'), KEY_SALT, KEY_ROUNDS)
+
+
+def _old_key(pin):
+    """the key versions before _key's signed with (SHA-256 of the PIN): only to tell such a request from a wrong PIN"""
     return hashlib.sha256(('wiz-maxxing network|%s' % pin).encode()).digest()
 
 
+def _mac(key, c, target, t, nonce):
+    return hmac.new(key, ('%s|%s|%s|%s' % (c, target, t, nonce)).encode(), hashlib.sha256).hexdigest()
+
+
 def sign(pin, c, target, t, nonce):
-    return hmac.new(_key(pin), ('%s|%s|%s|%s' % (c, target, t, nonce)).encode(), hashlib.sha256).hexdigest()
+    return _mac(_key(pin), c, target, t, nonce)
+
+
+def signed_q(pin, c, target):
+    """the fields of a request to bot target signed with pin (c: the command, or 'log' / 'snap') - to, t, n, mac;
+    none with no PIN (0)"""
+    if not pin:
+        return {}
+    t, nonce = '%d' % time.time(), '%016x' % random.getrandbits(64)
+    return {'to': target, 't': t, 'n': nonce, 'mac': sign(pin, c, target, t, nonce)}
 
 
 class NetServer(ThreadingHTTPServer):
@@ -219,16 +251,31 @@ class NetMon:
             c.close()
 
     def _fetch_one(self, p):
-        """the picked bot's log and picture: {id, at, log, snap, why}"""
+        """the picked bot's log and picture: {id, at, log, snap, why} - each asked for signed with this PC's PIN when
+        it has one (the other's, with a PIN set, answers no other)"""
         g = {'id': p['id'], 'at': time.monotonic(), 'log': [], 'snap': '', 'why': ''}
         who = p.get('pc') or p['ip']
+        with self.lock:
+            pin = self.cfg['pin']
         try:
-            st, body = self._get(p, '/net/log?n=80', 256 * 1024)
+            # (the lines wanted as 'lines' - a signed request's 'n' is its nonce; 'n' too for a version before it)
+            q = {'n': 80, 'lines': 80, **signed_q(pin, 'log', p['id'])}
+            st, body = self._get(p, '/net/log?' + urllib.parse.urlencode(q), 256 * 1024)
             if st == 200:
                 g['log'] = [TEXT_RE.sub('', ln)[:300] for ln in body.decode('utf-8', 'replace').splitlines()[-80:]]
             else:
                 g['why'] = '%s says: %s' % (who, _text(body.decode('utf-8', 'replace'), 120))
-            st, body = self._get(p, '/net/snap', 2 * 1024 * 1024)
+            if st == 403:
+                # (a wrong PIN, or locked out: the picture not asked for too. A wrong PIN: not asked again by itself
+                # till this PC's PIN is changed, the bot picked again or Refresh - those tries are the user's to make,
+                # never a steady one every 6 s that locks this PC out while the PIN is being changed on both)
+                text = body.decode('utf-8', 'replace')
+                if 'wrong network PIN' in text and 'too many' not in text:
+                    g['held'] = pin
+                    g['why'] += ' (asked again on Refresh or a new PIN)'
+                return g
+            st, body = self._get(p, '/net/snap?' + urllib.parse.urlencode(signed_q(pin, 'snap', p['id'])),
+                                 2 * 1024 * 1024)
             if st == 200 and body[:3] == b'\xff\xd8\xff':
                 out = os.path.join(tempfile.gettempdir(), 'wiz-maxxing-net-%s.jpg' % p['id'])
                 with open(out + '.tmp', 'wb') as fh:
@@ -261,7 +308,7 @@ class NetMon:
                         self.sel_got = {'id': sel, 'at': time.monotonic(), 'log': [], 'snap': '',
                                         'why': 'not heard from for %.0f s - asleep, off, or its network isn\'t Private?' % age}
                     continue
-                if not now_ and time.monotonic() - last < 6.0 and self.sel_got.get('id') == sel:
+                if not self._due(sel, now_, last):
                     continue
                 last = time.monotonic()
                 g = self._fetch_one(p)
@@ -270,6 +317,17 @@ class NetMon:
                         self.sel_got = g
             except Exception as e:  # noqa: BLE001 - the thread carries on
                 self.log('netmon: fetching failed (%r)' % (e,))
+
+    def _due(self, sel, now_, last):
+        """the picked bot sel to be fetched now: at once on a refresh (or a bot newly picked), else 6 s after the last -
+        but not by itself while its last answer was a wrong PIN and this PC's PIN is still the one it got (_fetch_one)"""
+        with self.lock:
+            g, pin = self.sel_got, self.cfg['pin']
+        if now_ or g.get('id') != sel:
+            return True
+        if 'held' in g and g['held'] == pin:
+            return False
+        return time.monotonic() - last >= 6.0
 
     def command(self, pid, c):
         """/netcmd: command c to a bot, signed with this PC's PIN - ok|<its answer> or ERR <why>"""
@@ -284,17 +342,19 @@ class NetMon:
             return 'ERR that bot isn\'t heard any more'
         if time.monotonic() - p['at'] > STALE:
             return 'ERR %s hasn\'t been heard from for %.0f s - nothing sent' % (p.get('pc') or p['ip'], time.monotonic() - p['at'])
-        t, nonce = '%d' % time.time(), '%016x' % random.getrandbits(64)
-        q = urllib.parse.urlencode({'c': c, 'to': p['id'], 't': t, 'n': nonce, 'from': self.me.get('pc', ''),
-                                    'mac': sign(pin, c, p['id'], t, nonce)})
+        q = urllib.parse.urlencode({'c': c, 'from': self.me.get('pc', ''), **signed_q(pin, c, p['id'])})
         try:
             h = http.client.HTTPConnection(p['ip'], p['port'], timeout=2.5)
             h.request('GET', '/net/cmd?' + q)
             r = h.getresponse()
             body = _text(r.read(2000).decode('utf-8', 'replace'), 160)
+            newer = r.getheader(NET_HEADER) is not None
             h.close()
         except OSError as e:
             return 'ERR no answer from %s (%s)' % (p.get('pc') or p['ip'], e.__class__.__name__)
+        if r.status == 403 and not newer and 'wrong network PIN' in body:
+            # (a version before the PIN's key was stretched: it can't check this one's - the PIN may well be right)
+            body = 'wrong network PIN there - or %s' % OLD_VERSION
         return ('ok|' if r.status == 200 else 'ERR ') + body
 
     # ------------------------------------------------------------------ from the network
@@ -318,7 +378,34 @@ class NetMon:
         c, to, t, nonce, mac = (q.get(k, '') for k in ('c', 'to', 't', 'n', 'mac'))
         if c not in COMMANDS or to != self.id or not re.match(r'^\d{1,12}$', t) or not re.match(r'^[0-9a-f]{16}$', nonce):
             return 400, 'not a command for this bot'
-        # (wrong PINs: BAD_PIN_IP from this address or BAD_PIN_ALL from all in BAD_PIN_S - every command refused, before
+        refused = self._signed(pin, c, t, nonce, mac, ip, 'a command')
+        if refused is not None:
+            return refused
+        with self.lock:
+            self.cmds.append((c, _text(q.get('from'), 32) or ip))
+        self.log('netmon: command %s from %s (%s)' % (c, _text(q.get('from'), 32), ip))
+        return 200, 'taken: %s' % c
+
+    def asked(self, q, ip, c):
+        """/net/log or /net/snap (c: 'log' / 'snap') asked for: None - answer it - or (status, why). With a PIN set,
+        only signed with it as a command is (the log's lines and the game's picture aren't for anyone on the network);
+        none (0): answered, as before"""
+        with self.lock:
+            pin = self.cfg['pin']
+        if not pin:
+            return None
+        to, t, nonce, mac = (q.get(k, '') for k in ('to', 't', 'n', 'mac'))
+        if not mac:
+            # (not signed at all: a PC with no PIN, or a version before this one - no PIN tried, not counted)
+            return 403, NEED_PIN
+        if to != self.id or not re.match(r'^\d{1,12}$', t) or not re.match(r'^[0-9a-f]{16}$', nonce):
+            return 400, 'not a request for this bot'
+        return self._signed(pin, c, t, nonce, mac, ip, 'a %s request' % c)
+
+    def _signed(self, pin, c, t, nonce, mac, ip, what):
+        """a request signed with the PIN (c, this bot, time t, nonce) checked - the lockout, the PIN, the time, the nonce
+        once: None - taken - or (status, why). what: what it is, for the log ('a command', 'a log request'...)"""
+        # (wrong PINs: BAD_PIN_IP from this address or BAD_PIN_ALL from all in BAD_PIN_S - every request refused, before
         # its PIN is looked at, till they're older: a PIN can't be found by trying them. A try meanwhile isn't counted -
         # its PIN never looked at, it tells nothing - so the PIN put right works BAD_PIN_S after the last wrong one, and
         # one PC's refused tries never lock out the others)
@@ -334,16 +421,22 @@ class NetMon:
             n = len(self.bad)
         if wait > 0:
             mins = max(1, int(-(-wait // 60)))
-            self._say_once('locked', 'netmon: a command from %s refused - %d wrong network PINs lately (%d from there): '
-                                     'none taken for %d more minutes' % (ip, n, len(mine), mins))
-            return 403, ('too many wrong network PINs lately - no command is taken for %d more minute%s (the PIN has '
-                         'to be the same on both PCs)' % (mins, '' if mins == 1 else 's'))
-        if not hmac.compare_digest(sign(pin, c, to, t, nonce), str(mac)):
+            self._say_once('locked', 'netmon: %s from %s refused - %d wrong network PINs lately (%d from there): '
+                                     'nothing taken for %d more minutes' % (what, ip, n, len(mine), mins))
+            return 403, ('too many wrong network PINs lately - no command, log or picture for %d more minute%s (the '
+                         'PIN has to be the same on both PCs)' % (mins, '' if mins == 1 else 's'))
+        mac = str(mac)
+        if not hmac.compare_digest(sign(pin, c, self.id, t, nonce), mac):
+            if hmac.compare_digest(_mac(_old_key(pin), c, self.id, t, nonce), mac):
+                # (the right PIN, signed the way versions before KEY_ROUNDS did: not a wrong try - an old version)
+                self._say_once('old ' + ip, 'netmon: %s from %s signed by an older version - not taken: update both PCs'
+                               % (what, ip))
+                return 403, OLD_VERSION
             with self.lock:
                 self.bad = (self.bad + [(time.monotonic(), ip)])[-BAD_PIN_KEEP:]
                 n = len(self.bad)
-            self._say_once('bad ' + ip, 'netmon: a command from %s with the wrong network PIN (%d wrong in the last %d '
-                                        'minutes)' % (ip, n, BAD_PIN_S // 60))
+            self._say_once('bad ' + ip, 'netmon: %s from %s with the wrong network PIN (%d wrong in the last %d '
+                                        'minutes)' % (what, ip, n, BAD_PIN_S // 60))
             return 403, 'wrong network PIN (it has to be the same on both PCs)'
         off = time.time() - int(t)
         if abs(off) > CMD_AGE:
@@ -353,11 +446,9 @@ class NetMon:
             for n in [n for n, at in self.nonces.items() if now - at > 2 * CMD_AGE]:
                 del self.nonces[n]
             if nonce in self.nonces:
-                return 403, 'that command was taken already'
+                return 403, 'that was taken already (each request once)'
             self.nonces[nonce] = now
-            self.cmds.append((c, _text(q.get('from'), 32) or ip))
-        self.log('netmon: command %s from %s (%s)' % (c, _text(q.get('from'), 32), ip))
-        return 200, 'taken: %s' % c
+        return None
 
     def snap_jpeg(self):
         """a JPEG of the game while it's the window in front - AutoFarmer said so in the last 5 s, and it's so just before
@@ -406,6 +497,7 @@ class NetMon:
                 self.send_response(code)
                 self.send_header('Content-Type', ctype)
                 self.send_header('Content-Length', str(len(b)))
+                self.send_header(NET_HEADER, NET_VER)      # (this version: its PIN's key the stretched one)
                 self.end_headers()
                 self.wfile.write(b)
 
@@ -416,8 +508,14 @@ class NetMon:
                 u = urllib.parse.urlparse(self.path)
                 q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
                 try:
+                    if u.path in ('/net/log', '/net/snap'):
+                        refused = net.asked(q, ip, u.path[5:])
+                        if refused is not None:
+                            return self.send(*refused)
                     if u.path == '/net/log':
-                        return self.send(200, net.log_tail(int(_num(q.get('n'), 1, 200) or 60)))
+                        # (the lines wanted: 'lines' - or 'n' from a version before it, never a signed one's nonce)
+                        n = q.get('lines') or (q.get('n') if not q.get('mac') else None)
+                        return self.send(200, net.log_tail(int(_num(n, 1, 200) or 60)))
                     if u.path == '/net/snap':
                         jpg, why = net.snap_jpeg()
                         return self.send(200, jpg, 'image/jpeg') if jpg else self.send(409, why)

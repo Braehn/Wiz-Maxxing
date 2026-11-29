@@ -9,8 +9,11 @@
 ; it attaches itself to Wizard101 (again after the game exits) and the bot's two speedhack keys set the speed, read
 ; from the bot's PlayerStats.txt. The walking key speeds up the Wizard101 window in front - the one the bot walks: Cheat
 ; Engine moves to it, the window it leaves back to 1x first - so another account's window is never sped up. Only while
-; the bot's speedhack setting is on: off, the walking key does nothing and no game is attached. Nobody sets up Cheat
-; Engine's hotkeys or attaches it by hand any more.
+; the bot's speedhack setting is on: off, the walking key does nothing and no game is attached. And only while the bot's
+; heartbeat beside PlayerStats.txt (SpeedHeartbeat.txt - Walker.ahk SpeedBeat) is fresh: the bot closed, crashed, off or
+; not walking, the script puts a game it sped back to 1x by itself, and a key from another program speeds nothing - a
+; bot older than the script (no heartbeat) can't speed the game with it. Nobody sets up Cheat Engine's hotkeys or attaches
+; it by hand any more.
 
 ;Cheat Engine's folder, "" if it isn't installed: its uninstall entry (Inno Setup's "Cheat Engine 7.x_is1") with
 ;Cheat Engine in it, else the usual places (Program Files, yours) - the newest name when there are several

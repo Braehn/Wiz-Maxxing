@@ -15,6 +15,11 @@
 ; is copied aside first, and if any file can't be written the folder is put back as it was, version.txt
 ; and all. Only then is version.txt set to the release's tag. Log: updater.log.
 ;
+; Signed: every release since v1.14.9 has its zip's signature beside it (Wiz-Maxxing-<version>.zip.sig - release.yml
+; signs it with a key only the repo's secrets hold). The zip is checked against the public half (UpSignKey) before
+; anything is unpacked; one with no signature, or one that doesn't match, is never put in - whoever got hold of the
+; account or the release. Only an older release (v1.14.8 or before, picked in Setup's Version list) goes in unsigned.
+;
 ; (v2 port: ported by hand from the v1.1 original - the converter couldn't. The v1 behaviours it keeps are
 ; V1Compat.ahk's: ErrorLevel set by V1Do / V1RunWait as v1's commands set it, reads that v2 throws on give v1's blank)
 
@@ -43,6 +48,14 @@ UpApi()
 UpCredTarget()
 	{
 	return "Wiz-Maxxing GitHub"
+	}
+
+;The public half of the key the releases are signed with (RSA-3072, SHA-256, PKCS#1 v1.5 - release.yml "Sign the zip",
+;which checks each signature against this one too). The private half is only in the repo's secret RELEASE_SIGNING_KEY.
+;A new key: its public half here, and the releases signed with it only install on a bot that has it
+UpSignKey()
+	{
+	return "<RSAKeyValue><Modulus>qaHJOoC/i3BQ2hqNdihWthVEYPKRKiRYuro44eNqQRd5uY2NlVSerKguq+l/jogYMFauBQ0LEOGiCY+6jCs9nHpRsHCo1JwulGvSYdwmdrzP2gmZrE+wKb0QNGzJ3Xy2rT6FPjftg/8f22mtKfmz5zLHuCgEUyXKslMRQdI9WYmPX8wMoKXVSLyyHP2Neb5TKykhmrMMTKiQlD2x9fdg43zUdp+iw3qPYOkmgL0ieRKYKuI8gGOZB3p0qQKjPgsGKagY7dGUeSUuumAIZbWm+Pjy6e3z6+uQcvQvWjpPRn6Xrhku+46oSrWK9xjaymy5zSarzY90F4PwAAsx5eGLSLucAN+9cDhQnoqOElgplXvS6IRPjEnqFLbSuDPNuf9WStJr2fa6+oE2VCfFP74YrBfw9AhQsbPF5FyGFd2Alm7YDVQYEkqBXCkNz+PoowBoXO/l+ScZQn7RFC1GRq04ov/fJhsNCS6GFKmefZpeC8yTRXmL9bzDeHeelLV5hdip</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
 	}
 
 ;---- the check ----
@@ -337,7 +350,7 @@ UpVersion()
 	return Trim(v, " `t`r`n")
 	}
 
-;The latest release: {tag, name, body, zipUrl, zipName}; "" and err on a problem
+;The latest release: {tag, name, body, zipUrl, zipName, sigUrl, latest: true}; "" and err on a problem
 UpLatest(token, &err, &status := 0)
 	{
 	err := ""
@@ -367,6 +380,8 @@ UpLatest(token, &err, &status := 0)
 	;(the zip among the assets: its API url downloads it)
 	if (RegExMatch(resp, '"url":\s*"([^"]+/releases/assets/\d+)",\s*"id":\s*\d+,\s*"node_id":\s*"[^"]*",\s*"name":\s*"([^"]+\.zip)"', &m))
 		rel.zipUrl := m[1], rel.zipName := m[2]
+	;(and its signature beside it: UpCheckSig - which puts in no update without one, whatever its tag: latest)
+	rel.sigUrl := UpSigAsset(resp, rel.zipName), rel.latest := true
 	if (rel.tag = "")
 		{
 		err := "couldn't read GitHub's answer"
@@ -413,6 +428,17 @@ UpFetch(rel, &tmp, &src)
 			MsgBox("The download failed: " err "`n`nNothing was changed.", "Wiz-Maxxing update", 48)
 		return false
 		}
+	;(the zip the release workflow signed - checked before anything is unpacked from it: UpCheckSig)
+	UpProgress("Checking the signature...")
+	if (!UpCheckSig(rel, zip, &why, &signed))
+		{
+		UpProgress("Off")
+		UpLog("the update to " rel.tag " was refused: " why " - nothing was changed")
+		if (!UpQuiet)
+			MsgBox("The update to " rel.tag " wasn't installed: " why ".`n`nNothing was changed. A release the bot can't check isn't put in - the next one is offered as usual.", "Wiz-Maxxing update", 48)
+		V1Do(DirDelete, tmp, 1)
+		return false
+		}
 	UpProgress("Unpacking...")
 	V1RunWait("powershell -NoProfile -ExecutionPolicy Bypass -Command `"try { Expand-Archive -LiteralPath " UpPsQuote(zip) " -DestinationPath " UpPsQuote(tmp "\unzipped") " -Force -ErrorAction Stop } catch { exit 1 }`"", , "Hide")
 	unzipped := (ErrorLevel = 0)
@@ -443,7 +469,146 @@ UpFetch(rel, &tmp, &src)
 		V1Do(DirDelete, tmp, 1)
 		return false
 		}
+	;(the signature covers the zip, not the tag it's under: a signed zip is the version its version.txt says - release.yml
+	;publishes none whose version.txt isn't its tag. Under another tag it's an old or a dry run's zip passed off as this
+	;one - put in, version.txt would say the tag and no real release would count as newer again)
+	if (signed || UpSigNeeded(rel.tag))
+		{
+		inZip := Trim(V1FileRead(src "\version.txt"), " `t`r`n")
+		if (inZip !== rel.tag)
+			{
+			why := "its zip is " (inZip = "" ? "of no version (no version.txt)" : inZip) ", not " rel.tag " - it isn't the release as it was signed"
+			UpProgress("Off")
+			UpLog("the update to " rel.tag " was refused: " why " - nothing was changed")
+			if (!UpQuiet)
+				MsgBox("The update to " rel.tag " wasn't installed: " why ".`n`nNothing was changed. A release the bot can't check isn't put in - the next one is offered as usual.", "Wiz-Maxxing update", 48)
+			V1Do(DirDelete, tmp, 1)
+			return false
+			}
+		}
 	return true
+	}
+
+;Whether the downloaded zip is the one release.yml signed: its signature (<zip>.sig, an asset of the same release)
+;checked against UpSignKey before anything is unpacked. True when it's good - or the release is from before releases
+;were signed (v1.14.8 and older: Setup's Version list putting an old one in on purpose), which the log says - never the
+;latest release (UpLatest's: an update), whatever its tag. False and why when it isn't: a newer release with no
+;signature, or one that doesn't match, is never put in. signed: whether it was checked against its signature
+UpCheckSig(rel, zip, &why, &signed := false)
+	{
+	why := "", signed := false
+	sigUrl := rel.sigUrl, lookErr := ""
+	;(an update - the latest release, UpLatest - is always signed: its tag doesn't decide it. One tagged as from before
+	;signing, offered as newer to an install whose version.txt is missing or can't be read, would go in unchecked)
+	if (sigUrl = "" && rel.latest)
+		{
+		why := rel.tag " has no signature (" rel.zipName ".sig) - an update is put in only signed"
+		return false
+		}
+	;(Setup's Version list reads every release at once and doesn't look for it: looked up by the release's tag)
+	if (sigUrl = "")
+		sigUrl := UpSigLookup(rel.tag, rel.zipName, &lookErr)
+	if (sigUrl = "")
+		{
+		if (UpSigNeeded(rel.tag))
+			{
+			why := lookErr != "" ? "its signature couldn't be looked up (" lookErr ")" : rel.tag " has no signature (" rel.zipName ".sig) - every release since v1.14.9 is signed"
+			return false
+			}
+		UpLog(rel.tag " is from before releases were signed (v1.14.9) - put in unsigned")
+		return true
+		}
+	sig := zip ".sig"
+	token := UpToken()
+	ok := UpDownload(sigUrl, token, sig, &err, 100)
+	token := ""
+	if (!ok)
+		{
+		why := "its signature couldn't be downloaded (" err ")"
+		return false
+		}
+	res := UpVerifySig(zip, sig, "", &checkErr)
+	if (res = 0)
+		{
+		UpLog(rel.zipName ": signature good")
+		signed := true
+		return true
+		}
+	;(couldn't be checked: still refused - with what went wrong on this PC, so the log tells it from a bad signature)
+	why := res = 2 ? "its signature doesn't match the zip - it isn't the release as it was signed" : "its signature couldn't be checked (Windows PowerShell: " checkErr ")"
+	return false
+	}
+
+;Whether release tag must be signed: every one after v1.14.8 (v1.14.9 was the first) - and one whose number can't be read
+UpSigNeeded(tag)
+	{
+	return UpCompare(tag, "v1.14.8") > 0
+	}
+
+;The address of zipName's signature (zipName.sig) among the assets in json - one release's, as GitHub sends it - "" none
+UpSigAsset(json, zipName)
+	{
+	if (zipName = "" || InStr(zipName, "\E"))
+		return ""
+	if (RegExMatch(json, '"url":\s*"([^"]+/releases/assets/\d+)",\s*"id":\s*\d+,\s*"node_id":\s*"[^"]*",\s*"name":\s*"\Q' zipName '.sig\E"', &m))
+		return m[1]
+	return ""
+	}
+
+;The release tagged tag's signature address (UpSigAsset), asked of GitHub - "" when it has none, or with err when
+;GitHub couldn't be asked. With the token, and again without it if GitHub refuses it (the repo is public)
+UpSigLookup(tag, zipName, &err)
+	{
+	err := ""
+	token := UpToken()
+	Loop 2
+		{
+		resp := UpHttp(UpApi() "/repos/" UpRepo() "/releases/tags/" tag, token, "application/vnd.github+json", &status, 15000)
+		if (!((status = 401 || status = 403) && token != ""))
+			break
+		token := ""
+		}
+	token := ""
+	if (status != 200)
+		{
+		err := status = 0 ? "no answer from GitHub (offline?)" : "GitHub answered " status
+		return ""
+		}
+	return UpSigAsset(resp, zipName)
+	}
+
+;Checks file zip against its signature (file sig: base64, one line - release.yml's) with the public key (UpSignKey):
+;0 it's good, 2 it doesn't match, 1 it couldn't be checked (err: why - .NET's message, or PowerShell's exit code).
+;Windows PowerShell 5.1's .NET Framework, on every Windows 10 and 11 (RSACryptoServiceProvider: SHA-256, PKCS#1 v1.5 -
+;what release.yml signs with)
+UpVerifySig(zip, sig, key := "", &err := "")
+	{
+	err := ""
+	if (key = "")
+		key := UpSignKey()
+	;(the key goes in the command as it is: only the XML's tags and base64 - nothing PowerShell or the quotes would take)
+	if (!RegExMatch(key, "^[<>/+=A-Za-z0-9]+$"))
+		{
+		err := "the key isn't an <RSAKeyValue>"
+		return 1
+		}
+	;(what went wrong in there written beside the zip - PowerShell's own output is hidden. The class made with ::new, not
+	;New-Object: nothing but .NET itself needed)
+	errFile := zip ".sigerr"
+	V1Do(FileDelete, errFile)
+	ps := "try { $k = [System.Security.Cryptography.RSACryptoServiceProvider]::new(); $k.FromXmlString('" key "'); "
+		. "$s = [Convert]::FromBase64String([IO.File]::ReadAllText(" UpPsQuote(sig) ").Trim()); "
+		. "if ($k.VerifyData([IO.File]::ReadAllBytes(" UpPsQuote(zip) "), 'SHA256', $s)) { exit 0 }; exit 2 } "
+		. "catch { try { [IO.File]::WriteAllText(" UpPsQuote(errFile) ", $_.Exception.Message) } catch { }; exit 1 }"
+	V1RunWait("powershell -NoProfile -ExecutionPolicy Bypass -Command `"" ps "`"", , "Hide")
+	;(Windows' error kept before the file work below - reading and deleting the .sigerr set A_LastError too)
+	res := ErrorLevel, runErr := A_LastError
+	if (res = 0 || res = 2)
+		return res
+	msg := Trim(RegExReplace(V1FileRead(errFile), "\s+", " "))
+	V1Do(FileDelete, errFile)
+	err := res = "ERROR" ? "it couldn't be started (Windows error " runErr ")" : (msg != "" ? SubStr(msg, 1, 300) " - " : "") "exit " res
+	return 1
 	}
 
 ;The unpacked release (UpFetch) put in: the bot closed if it's still running, the files copied - all or nothing - and
@@ -760,8 +925,9 @@ UpHttp(url, token, accept, &status, timeoutMs := 8000, method := "GET", body := 
 		return ""
 	}
 
-;Downloads a release asset (the API sends it on to a storage address, which mustn't get the token)
-UpDownload(assetUrl, token, file, &err)
+;Downloads a release asset (the API sends it on to a storage address, which mustn't get the token). minSize: a file of
+;that many bytes or fewer came down empty (a zip; a signature is a few hundred)
+UpDownload(assetUrl, token, file, &err, minSize := 100000)
 	{
 	err := ""
 	try
@@ -781,7 +947,7 @@ UpDownload(assetUrl, token, file, &err)
 			}
 		;(a token GitHub refuses - an expired one - while the repo is public: once more without it)
 		if ((req.Status = 401 || req.Status = 403) && token != "")
-			return UpDownload(assetUrl, "", file, &err)
+			return UpDownload(assetUrl, "", file, &err, minSize)
 		url := assetUrl
 		if (req.Status = 302 || req.Status = 301 || req.Status = 307)
 			{
@@ -815,8 +981,8 @@ UpDownload(assetUrl, token, file, &err)
 		}
 	;(v1: FileGetSize of a file that isn't there - blank, and blank > 100000 compared as text: false)
 	size := V1Try(FileGetSize, file)
-	err := (V1Gt(size, 100000) ? "" : "the file came down empty")
-	return V1Gt(size, 100000)
+	err := (V1Gt(size, minSize) ? "" : "the file came down empty")
+	return V1Gt(size, minSize)
 	}
 
 UpWait(req, timeoutMs)

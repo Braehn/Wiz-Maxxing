@@ -18,17 +18,34 @@
 --     bot's first press counts, not one 2 s later. PlayerStats.txt that can't be opened (the bot's folder moved or
 --     deleted, or a folder name with letters beyond plain English that has no short name) is said once, in a box -
 --     the settings read last are kept (none read: the speedhack stays off).
+--   * Only while the bot walks fast: the bot writes a heartbeat next to its PlayerStats.txt (SpeedHeartbeat.txt - the
+--     time, again every 2 s, while it walks at the walking speed; "off" once it's back at 1x). The walking key speeds a
+--     game only while that time is at most 6 s old - with the bot closed, crashed, off (F6) or not walking, a key from
+--     another program speeds nothing. And a game this script sped goes back to 1x by itself (the 2 s timer) when the
+--     heartbeat stops (the bot killed or crashed, or held up) or says "off" and the bot's 1x key doesn't follow within
+--     2 s (Windows dropped it: the PC locked, Remote Desktop disconnected), or the speedhack setting is switched off
+--     the same way - said once, in a box. No heartbeat at all: no bot running, or one older than this script (before
+--     v1.14.9 - it writes none): the walking key does nothing, said once in a box - update the bot (this script came
+--     with it). A game Cheat Engine sped before it crashed or was ended is still out of its reach: the 1x key reads 1x
+--     in a new Cheat Engine - restart that Wizard101 (the bot says so when it sees it turn fast).
 -- That's all: it reads and writes none of the game's memory itself, and has no other keys. Cheat Engine's own
 -- Settings > Hotkeys entries for those keys aren't needed any more. To stop it: delete this file from the autorun
 -- folder (Setup puts it back only when you tick "Cheat Engine speedhack" and press Install).
 
 local GAME = "WizardGraphicalClient.exe"
 local STATS = [[PLAYERSTATS]]   -- the bot's AutoFarmer\PlayerStats.txt (Setup writes it in)
+-- the bot's heartbeat, in PlayerStats.txt's folder (its short name kept, if Setup wrote one in), and how old its time
+-- may be (s) for the walking key to speed the game
+local BEAT = (STATS:match("^(.*[\\/])") or "") .. "SpeedHeartbeat.txt"
+local BEAT_AGE = 6
 
 -- pid: the game this script opened or took over; last: the game the walking key sped last; factor: the walking
 -- speed; on: the bot's speedhack setting on; unread: PlayerStats.txt not opened that many times in a row; said: the
--- "failed" boxes shown already
-local wm = {pid = 0, last = 0, factor = 2, on = false, unread = 0, said = {}}
+-- boxes shown already. The heartbeat: beat - the bot's time read last (Unix seconds, 0 "off" or none), seen - a
+-- heartbeat read in this Cheat Engine session, gone - when the timer first found it not live (os.time()), sped - a game
+-- this script sped not yet set back to 1x
+local wm = {pid = 0, last = 0, factor = 2, on = false, unread = 0, said = {}, beat = 0, seen = false, gone = nil,
+  sped = false}
 
 -- The bot's speedhack settings: its PlayerStats.txt's "key:value" lines (";" starts a comment), its defaults where
 -- a line isn't there - speedhack 0 (off, as the bot has it), speedfactor 2, speedkeyfast 2 (F14), speedkeynormal 1
@@ -50,6 +67,36 @@ local function readSettings()
   end
   f:close()
   return s, true, seen
+end
+
+-- The bot's heartbeat read again: its first line - the time (Unix seconds, as os.time() has it) while the bot walks
+-- fast, or "off". A file that can't be opened, or without either (the bot just moving a new one in), leaves the one read
+-- last. True when that time is at most BEAT_AGE s from now
+local function beatFresh()
+  local f = io.open(BEAT, "r")
+  if f ~= nil then
+    local line = f:read("l")
+    f:close()
+    if type(line) == "string" then
+      local t = line:match("^%s*(%d+)")
+      if t ~= nil then
+        wm.beat = tonumber(t) or 0
+        wm.seen = true
+      elseif line:match("^%s*[Oo][Ff][Ff]") then
+        wm.beat = 0
+        wm.seen = true
+      end
+    end
+  end
+  return wm.beat > 0 and math.abs(os.time() - wm.beat) <= BEAT_AGE
+end
+
+-- A box once in this Cheat Engine session, for what
+local function say(what, text)
+  if not wm.said[what] then
+    wm.said[what] = true
+    showMessage("Wiz-Maxxing (autorun\\wiz-maxxing.lua): " .. text)
+  end
 end
 
 -- F13-F24 by the bot's number for it (1 = F13): its virtual-key code, nil outside 1-12
@@ -96,13 +143,24 @@ end
 -- sped last, never one the bot hasn't walked. Opened again when Windows didn't let Cheat Engine open it. Nothing
 -- with the bot's speedhack setting off - read again now (PlayerStats.txt that can't be opened: as the last tick had
 -- it), so the setting just switched on counts at the bot's first press, the tick up to 2 s behind. Only a file with
--- its speedhack line counts here: one the bot is just writing (part of it, or none yet) leaves it as it was
+-- its speedhack line counts here: one the bot is just writing (part of it, or none yet) leaves it as it was. Nothing
+-- either without the bot's heartbeat fresh (the bot writes it right before its walking key): no bot walking fast - a
+-- key from another program. None ever read in this session: said once, in a box (an older bot writes none)
 local function walkKey()
   local s, read, seen = readSettings()
   if read and seen.speedhack then
     wm.on = s.speedhack == 1
   end
   if not wm.on then
+    return
+  end
+  if not beatFresh() then
+    if not wm.seen then
+      say("no heartbeat", "the walking key came, but the bot's heartbeat isn't there (" .. BEAT .. "), so the " ..
+        "game stays at 1x. A running bot writes it while it walks - Wiz-Maxxing v1.14.9 or newer, the version this " ..
+        "script came with: an older bot, update it (its Updater, or Setup.exe). No bot running: a key from another " ..
+        "program, ignored.")
+    end
     return
   end
   local cur = getOpenedProcessID()
@@ -127,17 +185,56 @@ local function walkKey()
   end
   speedhack_setSpeed(wm.factor)
   wm.last = target
+  wm.sped = true
 end
 
 -- The 1x key: the game Cheat Engine has back to 1x - only when it's sped up: it never switches the speedhack on
--- (that would put it into a game just to set 1x). Never a process you opened yourself
+-- (that would put it into a game just to set 1x). Never a process you opened yourself. True when it set 1x
 local function normalKey()
   local cur = getOpenedProcessID()
   if cur == 0 or getOpenedProcessHandle() == 0 or not ours(cur) then
-    return
+    return false
   end
+  wm.sped = false
   if speedhack_getSpeed() ~= 1 then
     speedhack_setSpeed(1)
+    return true
+  end
+  return false
+end
+
+-- The timer's look at the heartbeat, while a game this script sped may still be fast: back to 1x (the 1x key's way)
+-- when it isn't live - its time more than BEAT_AGE s old (the bot closed, crashed, held up), or "off" or the speedhack
+-- setting off for 2 s (the bot's own 1x key comes right after those: Windows dropped it - the PC locked, Remote Desktop
+-- disconnected). Said once, in a box. Nothing usable open any more (the game exited, a process you opened): nothing to
+-- set back
+local function beatCheck()
+  if not wm.sped then
+    wm.gone = nil
+    return
+  end
+  local fresh = beatFresh()
+  if wm.on and fresh then
+    wm.gone = nil
+    return
+  end
+  local now = os.time()
+  wm.gone = wm.gone or now
+  local stale = wm.on and wm.beat > 0
+  if not stale and now - wm.gone < 2 then
+    return
+  end
+  local reset = normalKey()
+  -- (all of it before the box: showMessage waits for OK, and Cheat Engine runs this timer and the keys meanwhile - a
+  -- walking key then sets sped again, which nothing here may undo after the box)
+  wm.sped = false
+  wm.gone = nil
+  if reset then
+    say("heartbeat gone", "the game was put back to 1x by this script: " ..
+      (not wm.on and "the bot's speedhack setting was switched off" or stale and
+        "the bot's heartbeat stopped (" .. BEAT .. " - the bot closed, crashed or held up)" or
+        "the bot stopped walking fast, and its 1x key didn't come (the PC locked, Remote Desktop disconnected?)") ..
+      ". A bot still walking presses its walking key again. Said once.")
   end
 end
 
@@ -233,6 +330,7 @@ end
 local function tick()
   try("setting the speed keys", bindKeys)
   try("attaching to Wizard101", attach)
+  try("putting the game back to 1x", beatCheck)
 end
 
 wm.timer = createTimer(nil, false)

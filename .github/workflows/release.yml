@@ -3,6 +3,8 @@
 #   Wiz-Maxxing-<version>.zip: one Wiz-Maxxing\ folder - every tracked file but TODO.md, byte for byte (no line ending
 #   changes), plus Setup.exe, Wiz-Maxxing.exe, AutoFarmer\Autofarmer.exe, AutoFarmer\StatsReader.exe and
 #   AutoQuester\AutoQuester.exe. The updater (Updater.ahk) reads releases/latest and downloads its .zip asset.
+#   Wiz-Maxxing-<version>.zip.sig: the zip's signature (Sign the zip - the repository secret RELEASE_SIGNING_KEY); the
+#   updater installs no release since v1.14.9 without it. AutoHotkey and Ahk2Exe are pinned (Get AutoHotkey v2 and Ahk2Exe).
 # Run it from the Actions tab (Release > Run workflow) on main, with the version to publish - it has to be version.txt's.
 # Release notes: .github/release-notes/<version>.md when it's there, else GitHub's generated ones.
 # Dry run: build and zip only, on any branch - the zip kept as the run's artifact, nothing published or deleted.
@@ -52,16 +54,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # (the Python suite - AutoFarmer\vision's tests, no game needed - REPORT ONLY for now: a failure shows in the run but
-      # doesn't stop the release (continue-on-error). Once it's green on this runner, drop continue-on-error and it blocks.
-      # lupa runs CheatEngine\wiz-maxxing.lua's scenarios (WIZ_MAXXING_NEED_LUA=1: missing lupa fails them, never skips).
-      # The versions the suite is green with on the dev PC - 2026-11-28)
+      # (the Python suite - AutoFarmer\vision's tests, no game needed - a failure STOPS the release. It ran report-only first
+      # and was green on this runner (run #55, v1.14.8, 2026-11-28), so it blocks now (2026-11-29, the user's choice: report
+      # only first, then blocking). lupa runs CheatEngine\wiz-maxxing.lua's scenarios (WIZ_MAXXING_NEED_LUA=1: missing lupa
+      # fails them, never skips). The versions the suite is green with on the dev PC)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Run the Python tests (report only)
-        continue-on-error: true
+      - name: Run the Python tests
         shell: pwsh
         working-directory: AutoFarmer\vision
         env:
@@ -71,7 +72,7 @@ jobs:
           python -m pip install --disable-pip-version-check numpy==2.5.5 pillow==13.0.0 lupa==2.8
           if ($LASTEXITCODE -ne 0) { throw "pip install failed ($LASTEXITCODE)" }
           python -m unittest discover -p "test_*.py"
-          if ($LASTEXITCODE -ne 0) { throw "The Python tests failed ($LASTEXITCODE) - reported only: the release goes on" }
+          if ($LASTEXITCODE -ne 0) { throw "The Python tests failed ($LASTEXITCODE) - not released" }
 
       - name: Check the version
         shell: pwsh
@@ -84,7 +85,7 @@ jobs:
           $dry = $env:DRYRUN -eq 'true'
           if (-not $dry -and $env:PRERELEASE -ne 'true' -and $env:GITHUB_REF -ne 'refs/heads/main') { throw "Run it on main (or tick pre-release or dry run) - this is $env:GITHUB_REF" }
           $file = (Get-Content -Raw -LiteralPath version.txt).Trim()
-          if ($file -ne $env:VERSION) { throw "version.txt says '$file', not '$env:VERSION' - change version.txt first" }
+          if ($file -cne $env:VERSION) { throw "version.txt says '$file', not '$env:VERSION' - change version.txt first" }
           # (a published release of that version: stop; a draft one - a run that failed before publishing it: deleted,
           # made again below. Looked up through the API: a draft has no tag yet)
           $same = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == env.VERSION) | [.id, .draft] | @tsv'
@@ -116,28 +117,33 @@ jobs:
           # (both from their GitHub releases - www.autohotkey.com shows runners a browser check, not the file - each
           # zip's folder holding the exe copied where build.ps1 looks: <AutoHotkey>\v2 and <AutoHotkey>\Compiler, as
           # AutoHotkey's installer lays them out)
+          # (PINNED, 2026-11-29: the versions v1.14.8 was built with - AutoHotkey v2.0.32 (v2.0.33 came out the day after)
+          # and Ahk2Exe1.1.37.02a2 - and their zips' SHA-256: a zip that isn't byte for byte the one pinned STOPS the
+          # release, so a changed or swapped upstream file never goes into the exes. To move to a newer one: its tag and
+          # zip name from the project's Releases page, the zip downloaded and its SHA-256 taken (PowerShell: Get-FileHash
+          # <zip> -Algorithm SHA256 - or the sha256 GitHub shows beside the asset), all three changed below, and a dry run)
           $root = Join-Path $env:ProgramFiles 'AutoHotkey'
-          function Get-Release($repo, $exe, $dest) {
-              $rel = gh api "repos/$repo/releases/latest" | ConvertFrom-Json
-              if ($LASTEXITCODE -ne 0 -or -not $rel) { throw "$repo's latest release couldn't be read" }
-              $asset = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
-              if (-not $asset) { throw "$repo's latest release ($($rel.tag_name)) has no zip" }
+          function Get-Release($repo, $tag, $name, $sha256, $exe, $dest) {
+              $rel = gh api "repos/$repo/releases/tags/$tag" | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or -not $rel) { throw "$repo's release $tag couldn't be read" }
+              $asset = $rel.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
+              if (-not $asset) { throw "$repo's release $tag has no $name" }
               $zip = Join-Path $env:RUNNER_TEMP $asset.name
               Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip
-              # (its SHA-256 in the log: what each release was built with, to compare or pin later)
-              Write-Host "$($asset.name) SHA-256 $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash)"
+              # (its SHA-256 in the log, and checked against the pin)
+              $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+              Write-Host "$($asset.name) SHA-256 $got"
+              if ($got -ne $sha256) { throw "$name isn't the one pinned: its SHA-256 is $got, not $sha256 - changed upstream? Not built with it (to move to another version, see the comment above)" }
               $out = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetFileNameWithoutExtension($asset.name))
               Expand-Archive -LiteralPath $zip -DestinationPath $out -Force
               $found = Get-ChildItem -Path $out -Filter $exe -Recurse -File | Select-Object -First 1
               if (-not $found) { throw "$exe isn't in $($asset.name)" }
               New-Item -ItemType Directory -Force -Path $dest | Out-Null
               Copy-Item -Path (Join-Path $found.DirectoryName '*') -Destination $dest -Recurse -Force
-              Write-Host "$repo $($rel.tag_name) ($($asset.name)) -> $dest"
-              return $rel.tag_name
+              Write-Host "$repo $tag ($($asset.name)) -> $dest"
           }
-          $ahk = Get-Release 'AutoHotkey/AutoHotkey' 'AutoHotkey64.exe' (Join-Path $root 'v2')
-          if ($ahk -notmatch '^v2\.') { throw "AutoHotkey's latest release is $ahk, not a v2 - these scripts are v2" }
-          Get-Release 'AutoHotkey/Ahk2Exe' 'Ahk2Exe.exe' (Join-Path $root 'Compiler') | Out-Null
+          Get-Release 'AutoHotkey/AutoHotkey' 'v2.0.32' 'AutoHotkey_2.0.32.zip' '384A4C125E8D7B5B77DDBD5A593EC761D3E9E96E97A95931CF56E9A077FDA114' 'AutoHotkey64.exe' (Join-Path $root 'v2')
+          Get-Release 'AutoHotkey/Ahk2Exe' 'Ahk2Exe1.1.37.02a2' 'Ahk2Exe1.1.37.02a2.zip' 'C29B8C3A5124850D79FC9E66E2CA79677C377D7F31631AD3022BA159C5D9E3BE' 'Ahk2Exe.exe' (Join-Path $root 'Compiler')
           if (-not (Test-Path (Join-Path $root 'Compiler\Ahk2Exe.exe'))) { throw "Ahk2Exe.exe isn't in $root\Compiler" }
           "AutoHotkey64.exe $((Get-Item (Join-Path $root 'v2\AutoHotkey64.exe')).VersionInfo.FileVersion)"
 
@@ -210,12 +216,57 @@ jobs:
               "$($names.Count) files, $([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB: $zip"
           } finally { $z.Dispose() }
 
+      # (the zip signed - RSA-3072, SHA-256, PKCS#1 v1.5 - with the private key only the repository secret
+      # RELEASE_SIGNING_KEY holds (its XML, <RSAKeyValue> with the private parts), given to this step alone. The
+      # signature, base64 on one line, is Wiz-Maxxing-<version>.zip.sig beside it; the updater (Updater.ahk UpCheckSig)
+      # checks every release since v1.14.9 against the public key in UpSignKey before it unpacks anything, and puts in
+      # none that doesn't match. Checked here right after signing with that public key - as .NET does it here and as
+      # Windows PowerShell 5.1 does it on the user's PC: a secret that isn't the pair of the updater's key stops the run.
+      # No secret: a real run stops; a dry run goes on unsigned, with a warning)
+      - name: Sign the zip
+        shell: pwsh
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $zip = Join-Path $env:GITHUB_WORKSPACE "Wiz-Maxxing-$env:VERSION.zip"
+          $key = "$env:RELEASE_SIGNING_KEY".Trim()
+          if (-not $key) {
+              if ($env:DRYRUN -eq 'true') { Write-Host "::warning::No RELEASE_SIGNING_KEY secret - the dry run's zip isn't signed (a real run stops here)"; exit 0 }
+              throw "Set the repository secret RELEASE_SIGNING_KEY - see the comment above this step in .github/workflows/release.yml (GitHub > the repo's Settings > Secrets and variables > Actions > New repository secret: the private key's XML). Not released: the updater installs no release without its signature"
+          }
+          $rsa = [System.Security.Cryptography.RSA]::Create()
+          try { $rsa.FromXmlString($key) } catch { throw "RELEASE_SIGNING_KEY isn't an RSA key's XML (<RSAKeyValue>...) - $($_.Exception.Message)" }
+          if ($rsa.KeySize -ne 3072) { throw "RELEASE_SIGNING_KEY is a $($rsa.KeySize)-bit key, not the 3072-bit one" }
+          $bytes = [IO.File]::ReadAllBytes($zip)
+          try { $sig = $rsa.SignData($bytes, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1) }
+          catch { throw "RELEASE_SIGNING_KEY couldn't sign (only the public half? the secret must be the private key's XML) - $($_.Exception.Message)" }
+          $b64 = [Convert]::ToBase64String($sig)
+          [IO.File]::WriteAllText("$zip.sig", $b64, [Text.UTF8Encoding]::new($false))
+          # (the updater's own public key, read from Updater.ahk as it ships in this zip)
+          $updater = Get-Content -Raw -LiteralPath 'Updater.ahk'
+          if ($updater -notmatch '(?m)^UpSignKey\(\)\s*\{\s*return\s*"(<RSAKeyValue>.*?</RSAKeyValue>)"') { throw "Updater.ahk has no UpSignKey() with an <RSAKeyValue> - the updater couldn't check this signature" }
+          $pubXml = $Matches[1]
+          $pub = [System.Security.Cryptography.RSA]::Create()
+          $pub.FromXmlString($pubXml)
+          if (-not $pub.VerifyData($bytes, [Convert]::FromBase64String([IO.File]::ReadAllText("$zip.sig")), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
+              throw "The signature doesn't check out with Updater.ahk's public key (UpSignKey) - RELEASE_SIGNING_KEY isn't that key's private half. Not released"
+          }
+          # (and as the updater checks it - Windows PowerShell 5.1, RSACryptoServiceProvider: 0 good, 2 no match, 1 couldn't)
+          $ps = "try { `$k = [System.Security.Cryptography.RSACryptoServiceProvider]::new(); `$k.FromXmlString('$pubXml'); `$s = [Convert]::FromBase64String([IO.File]::ReadAllText('$zip.sig').Trim()); if (`$k.VerifyData([IO.File]::ReadAllBytes('$zip'), 'SHA256', `$s)) { exit 0 }; exit 2 } catch { [Console]::Error.WriteLine(`$_.Exception.Message); exit 1 }"
+          powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ps)))
+          if ($LASTEXITCODE -ne 0) { throw "Windows PowerShell 5.1 - what the updater checks with - doesn't take the signature (exit $LASTEXITCODE). Not released" }
+          "Signed: $zip.sig ($($b64.Length) characters), checked with the updater's key"
+
       - name: Keep the zip (dry run)
         if: ${{ inputs.dryrun }}
         uses: actions/upload-artifact@v4
         with:
           name: Wiz-Maxxing-${{ inputs.version }}-dryrun
-          path: Wiz-Maxxing-${{ inputs.version }}.zip
+          # (its signature too, when the dry run had the secret)
+          path: |
+            Wiz-Maxxing-${{ inputs.version }}.zip
+            Wiz-Maxxing-${{ inputs.version }}.zip.sig
           if-no-files-found: error
           retention-days: 7
 
@@ -226,10 +277,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          # (made as a draft with its zip, then published: the updater never sees the release without its zip - a run
-          # that fails in between leaves a draft, which the next run's version check deletes)
+          # (made as a draft with its zip and the zip's signature, then published: the updater never sees the release
+          # without both - a run that fails in between leaves a draft, which the next run's version check deletes)
           $zip = "Wiz-Maxxing-$env:VERSION.zip"
-          $ghArgs = @($env:VERSION, $zip, '--repo', $env:GITHUB_REPOSITORY, '--title', $env:VERSION, '--target', $env:GITHUB_SHA, '--draft')
+          $sig = "$zip.sig"
+          if (-not (Test-Path -LiteralPath $sig)) { throw "There's no $sig (Sign the zip) - not published: the updater installs no release without it" }
+          $ghArgs = @($env:VERSION, $zip, $sig, '--repo', $env:GITHUB_REPOSITORY, '--title', $env:VERSION, '--target', $env:GITHUB_SHA, '--draft')
           $notes = ".github/release-notes/$env:VERSION.md"
           if (Test-Path -LiteralPath $notes) { $ghArgs += @('--notes-file', $notes) } else { $ghArgs += '--generate-notes' }
           if ($env:PRERELEASE -eq 'true') { $ghArgs += '--prerelease' }
@@ -239,7 +292,10 @@ jobs:
           $id = @($id | Where-Object { $_ })
           if ($id.Count -ne 1) { throw "The draft $env:VERSION wasn't found to publish ($($id -join ', '))" }
           $assets = gh api "repos/$env:GITHUB_REPOSITORY/releases/$($id[0])/assets" --jq '[.[] | select(.state == "uploaded") | .name] | join(", ")'
-          if ($assets -notmatch [regex]::Escape($zip)) { throw "The draft has no $zip ($assets) - not published" }
+          $names = @("$assets" -split ', ')
+          foreach ($want in $zip, $sig) {
+              if ($names -notcontains $want) { throw "The draft has no $want ($assets) - not published" }
+          }
           # (published: the tag is made on GITHUB_SHA; the newest release the updater reads unless a pre-release)
           $latest = if ($env:PRERELEASE -eq 'true') { 'false' } else { 'true' }
           gh api -X PATCH "repos/$env:GITHUB_REPOSITORY/releases/$($id[0])" -F draft=false -f make_latest=$latest --jq '.html_url + "  (" + .tag_name + ")"'
