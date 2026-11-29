@@ -171,7 +171,14 @@ class SignerOnThisPC(unittest.TestCase):
         self.assertEqual(self.signer(f), (1, ''))
 
     def test_someone_elses(self):
-        rc, out = self.signer(os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'cmd.exe'))
+        f = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'cmd.exe')
+        # (it needs a file whose signature Windows reads as Valid here: on GitHub's Windows Server runner cmd.exe's isn't
+        # - the v1.14.9 release run, 2026-11-29 - so the premise is looked at first, and the test skipped without it)
+        st = subprocess.run(['powershell', '-NoProfile', '-Command', "(Get-AuthenticodeSignature -LiteralPath '%s').Status" % f],
+                            capture_output=True, text=True, timeout=60).stdout.strip()
+        if st != 'Valid':
+            self.skipTest("this PC's cmd.exe signature reads %r, not Valid" % st)
+        rc, out = self.signer(f)
         self.assertEqual(rc, 8, "Microsoft's valid signature: not Cheat Engine's publisher")
         self.assertTrue(out)
 
