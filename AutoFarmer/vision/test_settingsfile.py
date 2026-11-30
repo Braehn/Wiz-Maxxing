@@ -675,7 +675,8 @@ class SettingsFileWiring(unittest.TestCase):
         of its own"""
         btn = self.fn(self.cfg, 'CfgSave')
         self.assertIn('local v1Keep := V1Thread()', btn)
-        self.assertRegex(btn, r'Critical\(\)\s*CfgSaveNow\(\)')
+        # (OK, since the GIMP-style window of 2026-11-30: the window closes only when it saved as shown - 1)
+        self.assertRegex(btn, r'Critical\(\)\s*if \(CfgSaveNow\(\) = 1\)\s*CfgGuiEscape\(\)')
         save = self.fn(self.cfg, 'CfgSaveNow')
         m = re.search(r'^\s*(\w+) := CfgCollect\(&(\w+)\)', save)
         self.assertIsNotNone(m)

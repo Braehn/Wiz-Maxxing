@@ -7,8 +7,10 @@
 ; and the bot uses them from its next click or round on: no restart. Point at a setting to see what it does.
 ; The dashboard's menu bar and a settings file loaded set them the same way (CfgApply); SettingsFile.ahk writes
 ; them to a file of your own (File > Save settings as...) and reads one back (File > Load settings from...).
-; Drag the window's edge or corner to resize it: let go, and the settings are laid out again in as many rows and
-; columns (or tabs) as fit that size, which it keeps for the next time it opens (dashboard.ini [settingswin]).
+; It looks like GIMP's Preferences (2026-11-30): the pages listed on the left, the page's settings on the right - a
+; switch, a number's box with - and +, or a list each - and Help, PlayerStats.txt, Reset, OK and Cancel at the bottom.
+; Drag its edge or corner to resize it: it keeps that size, and the page it was on, for the next time it opens
+; (dashboard.ini [settingswin]).
 ;
 ; Also here: the mouse put back where it was when the bot took it (MouseGrab / MouseLetGo, mousereturn), and your mouse
 ; locked while the bot uses it (MouseLockOn / MouseLockOff, mouselock).
@@ -19,9 +21,11 @@ global CfgHwnd, CfgHelpText, CfgNote, CfgCtls, CfgShownVals, CfgHelps, CfgHelpSh
 ;The view: simple (only the most used settings - CfgSimpleKeys) or all of them; changes not saved yet, kept across a
 ;switch of view ({key: value}); where the window was (the switch opens it there again)
 global CfgSimple, CfgPending, CfgReopenX, CfgReopenY
-;The tabs (a Tab3 - "" when it has none) and the one on show when it's made again (CfgRemake); its inside's size when it
-;was made (at 100% display scaling: CfgResizeDone - a size that changed from it was dragged)
-global CfgTabCtl, CfgReopenTab, CfgMadeW, CfgMadeH
+;The page to open on when it's made again (CfgRemake - else dashboard.ini [settingswin] page); the list of pages (a
+;TreeView) and its items (item -> the page's name); the pages (name -> {gui, rows, pos, viewH, contentH...}) and the one
+;on show; the window's other parts and sizes (CfgLayout); - and + (and the number boxes): hwnd -> {edit, s, by}, and the
+;one held down
+global CfgReopenTab, CfgTree, CfgTreeIds, CfgPages, CfgPageOn, CfgParts, CfgSteps, CfgStepHeld
 ;Where the mouse was when the bot took it (MouseGrab), whether that's kept, and when it was taken
 global MouseHomeX, MouseHomeY, MouseHomeSet, MouseHomeAt
 ;Cards of kinds switched off discarded this round (RoundStart clears it; at most discardmax)
@@ -50,7 +54,8 @@ CfgTried()
 	}
 
 ;Every setting in the window, in order: {key, label, kind: "check" (on/off), "num" (lo to hi) or "pick" (picks:
-;1, 2, ...), def: its default, help}. {key: "-"} is a heading, {key: "|"} starts the second column. LoadStats
+;1, 2, ...), def: its default, help}. {key: "-"} is a heading - a page of the window: page its name in the list,
+;sub what it's about (else ""), icon its icon (a character of Windows' Segoe MDL2 Assets font); {key: "|"} is left out. LoadStats
 ;(KillCalc.ahk) takes the defaults from here too, for a PlayerStats.txt without the line
 CfgList()
 	{
@@ -58,7 +63,7 @@ CfgList()
 	if (IsObject(list))
 		return list
 	list := []
-	list.Push(V1Obj({key: "-", label: "THE MOUSE AND WAITS"}))
+	list.Push(V1Obj({key: "-", label: "THE MOUSE AND WAITS", page: "Mouse and waits", sub: "", icon: 0xE962}))
 	list.Push(V1Obj({key: "handsoffon", label: "Wait for me while I play", kind: "check", def: 1
 		, help: "While you use the keyboard or mouse yourself the bot waits: no battle rounds, no walking, no potions. (The dashboard's Bot menu: Wait for me switches it too.) On again, with 3 seconds, every time the bot starts - it never takes the mouse from you as it starts."}))
 	list.Push(V1Obj({key: "handsoff", label: "Wait for me: seconds after you stop", kind: "num", lo: 0, hi: 3600, def: 3
@@ -91,7 +96,7 @@ CfgList()
 		, help: "After each right-click that discards a card from the hand, while the rest slide together (250 at the least)."}))
 	list.Push(V1Obj({key: "discardlook", label: "Wait before looking at the hand again (ms)", kind: "num", lo: 0, hi: 5000, def: 700
 		, help: "After discarding, while the hand slides together, before the cards are looked at again."}))
-	list.Push(V1Obj({key: "-", label: "HEALTH"}))
+	list.Push(V1Obj({key: "-", label: "HEALTH", page: "Health", sub: "", icon: 0xEB51}))
 	list.Push(V1Obj({key: "healat", label: "Heal under this % of health (0 = never)", kind: "num", lo: 0, hi: 100, def: 40
 		, help: "In battle: a healing card (the heal1 / heal2 pictures) on yourself when your health is under this %. 0 = never."}))
 	list.Push(V1Obj({key: "enemyspells", label: "Predict the enemies' spells", kind: "check", def: 1
@@ -104,7 +109,7 @@ CfgList()
 		, help: "Out of potions: to Hilda Brewer in Wizard City's Commons by the zone's map - a Recall to your Mark (anywhere in the Commons) or End in Wizard City - X, Fill All, drink. No recording needed. Off: the recorded ways (tray menu Record potion buying)."}))
 	list.Push(V1Obj({key: "fleeon", label: "Flee when out of cards", kind: "check", def: 1
 		, help: "Completely out of cards (none in hand, two rounds running): flee and try again with a full deck. Never for no hit in hand or out of mana."}))
-	list.Push(V1Obj({key: "-", label: "THE BACKPACK"}))
+	list.Push(V1Obj({key: "-", label: "THE BACKPACK", page: "Backpack", sub: "", icon: 0xE7B8}))
 	list.Push(V1Obj({key: "quicksell", label: "Quick sell the backpack when it's full", kind: "check", def: 0
 		, help: "After a battle, when the game shows the backpack full (Prospector Zeke's alert on the right - the game's memory, never a picture; the game's own N/M has to read full): B, Quick Sell, each gear group (hats, robes, shoes, weapons, athames, amulets, rings, decks) and the pets' with ALL - No to Crowns Items - and SELL, for gold. Never in a dungeon run or a dungeon zone (between a run's goes, back outside at its start, as after one), and not after one unless ticked below (with the gear pass, gearswap, on: the gear groups are, once it compared them - the Deck and Pet groups stay held) - a dungeon you walked into yourself isn't known as one: switch quick sell off there. A group an Equipment Set's item is in is left out. Locked items are never sold: lock gear you want to keep. Tray menu: Quick sell the backpack now, and a rehearsal that stops at the confirmation (quicksell:2 in PlayerStats.txt does that after battles, at most once an hour)."}))
 	list.Push(V1Obj({key: "quicksellpets", label: "...pets too", kind: "check", def: 1
@@ -115,7 +120,7 @@ CfgList()
 		, help: "On: before a full backpack is quick sold, and after each dungeon run, your worn gear and the backpack's are read from the game's memory (read only - vision\gearmem.py) and, slot by slot (hat, robe, shoes, weapon, athame, amulet, ring - never decks, pets or mounts), a piece better for you is worked out (vision\gearrank.py: your damage, pierce, critical, block, accuracy and health from your stats; the gear's own stats aren't confirmed yet - a piece whose stat sizes aren't read goes by its level) - logged 'Gear: ...', a tray tip for a new one. A REHEARSAL: nothing is equipped or clicked - put the piece on yourself. A better piece in the backpack (or one it couldn't judge - its details not read) holds the quick sell, and you're told; every piece compared and none better: it's sold - after a dungeon too, but without the Deck and Pet groups (decks and pets are never compared): the dungeon's hold keeps them, you're told, till it ends as it would without this ('...even with a dungeon's drops in it' says how). A dungeon run's new pieces are logged in learned\drops\ (its 'Until its gear is swapped' box on the Dungeons tab needs this). Hidden in PlayerStats.txt: gearmargin:2 (the % a piece must be better by), gearweight.off:1, gearweight.def:0.5, gearweight.pip:0.3, gearweight.heal:0 (what counts - one number a line; each left out: your party battle role's), gearlevel:N (your level, if the game's memory doesn't give it). Off: quick sell and dungeon runs as before."}))
 	list.Push(V1Obj({key: "gearsets", label: "...plan pieces of an Equipment Set too", kind: "check", def: 0
 		, help: "Off: a better piece for a slot whose worn piece is in one of your Equipment Sets is shown as held, and you're asked once (Discord) to re-save that set after you swap it - else the set's Ctrl+N (a deck's Equipment Set) puts the old piece back; a backpack piece that's in a set is kept for it. On: those are planned like any other (you re-save your sets yourself). The bot never saves a set."}))
-	list.Push(V1Obj({key: "-", label: "WALKING"}))
+	list.Push(V1Obj({key: "-", label: "WALKING", page: "Walking", sub: "", icon: 0xE805}))
 	list.Push(V1Obj({key: "battlesonly", label: "Battles only - never move the wizard", kind: "check", def: 0
 		, help: "For a wizard riding another's mount (the driver takes it everywhere), or wherever the bot must only fight: out of battle it moves nothing - quest walking stays off at every start ({key:walk} says why and doesn't walk), no party following, dungeon run, puzzle try or potion run (a potion is still drunk when health is low; out of potions it only alerts; out of mana it alerts and plays on, no hold), no mob-loop, lore or afk move. It waits for battles and plays them as ever - the party's battle roles too. Quick sell can't tell a dungeon the driver takes it into: keep quick sell off on a passenger. Also the tray menu's Battles only."}))
 	list.Push(V1Obj({key: "collectmem", label: "Collect quest items by the game's memory", kind: "check", def: 1
@@ -161,7 +166,7 @@ CfgList()
 	list.Push(V1Obj({key: "sigilhome", label: "Leave a sigil that won't start, and come back", kind: "check", def: 0
 		, help: "Off: a sigil that won't start stops the walking with a notice, nothing pressed. On: the quest's own sigil (the arrow leads to it - not one walked past) whose X doesn't start it - 30 s on, still in the same zone with no loading screen by the game's log - 3 times in a row (2 within 30 minutes of a relog): it's left and come back to - a Mark there (Page Down), Home, the Recall (Page Up) back, X again. Your Mark is never moved when it's the potion seller's (potionmark on, buying recorded at your Mark): the Commons (End) and the walk back instead. The Mark way needs the mana globe read at 20 or more. Once in 30 minutes at a sigil; still not starting: walking off and a notice. A dungeon run: after its second X that didn't load, the Mark way only (once a run)."}))
 	list.Push(V1Obj({key: "|"}))
-	list.Push(V1Obj({key: "-", label: "HOW IT PLAYS ITS CARDS"}))
+	list.Push(V1Obj({key: "-", label: "HOW IT PLAYS ITS CARDS", page: "Cards", sub: "How it plays its cards", icon: 0xE7FC}))
 	list.Push(V1Obj({key: "cardlogic", label: "Card logic", kind: "pick", def: 1, picks: ["Boost first, then hit", "Hit first (fast)", "Boss: boost first - mobs: hit first"]
 		, help: "Boost first: traps on the boss, blades, the bubble and aura, then the biggest hit it can cast. Hit first: the biggest hit it can cast as soon as it has one, boosting only in rounds it has none (quick on weak mobs). Boss/mobs: boost first in a boss battle - a boss you've picked ({key:boss}), or one the game's memory shows among the enemies - else hit first."}))
 	list.Push(V1Obj({key: "boostmax", label: "Boosts before each hit (0 = all it has)", kind: "num", lo: 0, hi: 20, def: 0
@@ -210,29 +215,29 @@ CfgList()
 		, help: "Out of battle, with no boss ahead, each in-game deck in an Equipment Set (the Cards tab's From game links them) is fought in the battle simulator against the enemy groups you've fought most in this zone (the battles recorded), each with the settings the bot would play it with (its deck profile's over yours; a deck with no profile: yours and those its cards call for; a group with a boss as a boss fight). Of your decks for the same use as the one the bot picked (collect, farming, dungeon, anything else - never a boss deck), the one that wins clearly more often (5 points, or as often in a round fewer) is put on instead - debug.log says so ('Deck: <name> - the simulator's pick for <zone>'s enemies: 92% won...'). Not the deck pinned on the Cards tab or a dungeon run's. A zone with no battle recorded yet: as now. Off: decks are picked as before."}))
 	list.Push(V1Obj({key: "battlerec", label: "Record every battle (to learn from)", kind: "check", def: 1
 		, help: "Every battle - yours too - is written down from the game's own log and memory (read only): the enemies, each round's hand, what was played, on whom and why, the damage, the result, your deck. Kept in learned\battles\ (about 5 MB a day of play; old months zipped), never sent anywhere. Off: nothing is recorded."}))
-	list.Push(V1Obj({key: "-", label: "NEW SPELLS AND SPELL QUESTS (NOT BUILT YET)"}))
+	list.Push(V1Obj({key: "-", label: "NEW SPELLS AND SPELL QUESTS (NOT BUILT YET)", page: "New spells", sub: "New spells and spell quests - not built yet", icon: 0xE945}))
 	list.Push(V1Obj({key: "deckadd", label: "Put new spells in the deck (not built yet)", kind: "check", def: 0
 		, help: "New, NOT BUILT YET - leave it off. What's built either way (with navmem on and the vision helper running): out of battle, about every 10 minutes, the spells your wizard knows are read from the game's memory (read only) and kept in learned\spellbook_<wizard>.txt; a spell that wasn't there is written in debug.log once ('Spells: new spell Thunder Snake (Storm, 1 pip, Damage)') - the first look at a wizard only writes its file. On: a new spell is also announced - a tray tip and the Discord alert, to add it to a deck yourself - and kept for when the bot can put it in a deck itself (stronger hits, heals, blades and shields of your school, within the deck's limits: vision\spellplan.py); that needs the deck page's windows, not seen in the game yet. Treasure and item cards would never be touched."}))
 	list.Push(V1Obj({key: "trainspells", label: "Spend training points at the trainers (not built yet)", kind: "check", def: 0
 		, help: "New, NOT BUILT YET - leave it off: on, debug.log says once that it isn't built, nothing else happens. What it's for: the training points spent at the trainers, by a set plan per school (trainplans.txt - a draft, every spell name in it still to be checked in the game; your own copy in learned\trainplans.txt wins): the trainer walked to, the planned spell learned. It needs the training points and the trainer's window read from the game first. python vision\spellplan.py --school <yours> --live says what the plan would train next. Gold only: training points are never bought (that takes Crowns)."}))
 	list.Push(V1Obj({key: "spellquests", label: "Take and do spell quests (not built yet)", kind: "check", def: 0
 		, help: "New, NOT BUILT YET - leave it off: on, debug.log says once that it isn't built, nothing else happens. What it's for: a spell quest made the tracked quest in the quest book as soon as one is open - the walker then does it as any other - and the main quest tracked again once it's done. It needs to know what marks a spell quest (the helper's /quests lists every quest with all its properties) and the quest book's windows first. The walker already does the tracked quest; NPCs with a '!' (a quest on offer) aren't talked to."}))
-	list.Push(V1Obj({key: "-", label: "NETWORK (THE DASHBOARD'S NETWORK TAB)"}))
+	list.Push(V1Obj({key: "-", label: "NETWORK (THE DASHBOARD'S NETWORK TAB)", page: "Network", sub: "The dashboard's Network tab", icon: 0xE968}))
 	list.Push(V1Obj({key: "neton", label: "Show this bot to the others on your home network", kind: "check", def: 0
 		, help: "Its state (PC, version, wizard, zone, on/off, Play for me, what it's doing, health, mana, deaths, last log line) goes to every bot on your home network with this on, and theirs shows on the dashboard's Network tab - with their log and game when you pick one (with a network PIN set: only between bots with the same PIN). Windows asks once to let Python through its firewall: allow it on Private networks (your network has to be set to Private). The log lines another PC sees have your Windows account's folder shown as %USERPROFILE%. Off: nothing sent or listened for."}))
 	list.Push(V1Obj({key: "netport", label: "...on the port", kind: "num", lo: 1024, hi: 65535, def: 47150
 		, help: "The same on every PC. UDP for finding each other, TCP for the log, the picture and commands."}))
 	list.Push(V1Obj({key: "netpin", label: "...network PIN for commands, log and game (0 = none)", kind: "num", lo: 0, hi: 99999999, def: 0
 		, help: "The Network tab's buttons (bot on, bot off, Play for me off, restart) only work between bots with the same PIN, not 0. Play for me can only be switched off from the network - on only at that PC (its dashboard's button or tray menu). Set (not 0), it also guards this bot's log and game picture: only a bot with the same PIN sees them on its Network tab; 0: any PC on your home network sees them. After 5 wrong PINs from one PC within 10 minutes, that PC's commands are refused till those tries are 10 minutes old; after 20 from all PCs, every PC's are. Wrong PINs on the log or picture count toward the lockout too. Every PC needs this version or newer: an older one can't send commands to it or see its log and game when a PIN is set (it says the other PC's version doesn't match - update both)."}))
-	list.Push(V1Obj({key: "-", label: "UPDATES"}))
+	list.Push(V1Obj({key: "-", label: "UPDATES", page: "Updates", sub: "", icon: 0xE896}))
 	list.Push(V1Obj({key: "autoupdate", label: "Update by itself: look every (minutes, 0 = never)", kind: "num", lo: 0, hi: 1440, def: 10
 		, help: "A new version on GitHub is downloaded while the bot plays on, then installed with no question: the bot closes itself for it once it's out of battle, nothing's loading and you've left the keyboard and mouse alone a minute (Play for me: no wait) - not during a dungeon run or a recording - and starts again as it was: on, off or in standby, Play for me, walking ({key:walk}), auto-reconnect and Learn every card as they were. Your settings, learned cards and routes are kept, as with the dashboard's Help > Check for updates. A version that won't install 3 times is left to that. 0: only when you pick it."}))
-	list.Push(V1Obj({key: "-", label: "ALERTS"}))
+	list.Push(V1Obj({key: "-", label: "ALERTS", page: "Alerts", sub: "", icon: 0xEA8F}))
 	list.Push(V1Obj({key: "logmirror", label: "Copy the log to OneDrive (help from another PC)", kind: "check", def: 0
 		, help: "debug.log is also written to your OneDrive folder (Wiz-Maxxing logs\<this PC's name>), with a picture of the game every 2 minutes and at each alert (the newest 15) - OneDrive syncs it to your other PCs, so the bot can be followed from there. Nothing else is sent anywhere."}))
 	list.Push(V1Obj({key: "alertson", label: "Discord alerts when the wizard needs you", kind: "check", def: 1
 		, help: "Stuck, out of potions or mana, logged out, a quest that needs you...: a message to your Discord channel - once its webhook is set (tray menu: Discord alerts...). The same alert at most once in 10 minutes."}))
-	list.Push(V1Obj({key: "-", label: "PARTY (ONE WIZARD PER PC, SAME HOME NETWORK)"}))
+	list.Push(V1Obj({key: "-", label: "PARTY (ONE WIZARD PER PC, SAME HOME NETWORK)", page: "Party", sub: "One wizard per PC, same home network", icon: 0xE716}))
 	list.Push(V1Obj({key: "partyrole", label: "This wizard in the party", kind: "pick", def: 1, picks: ["Off", "Leader - quests, the others follow", "Follower - goes where the leader goes"]
 		, help: "Leader: quests as now, and waits while a follower is far, in another zone or not ready. Follower: goes where the leader goes instead of its own quest - to it, through the door it took, into its battles. Set this wizard's party name, and on a follower the leader PC's address, with the tray menu's Party.... The leader's PC asks once (Windows) to let Python through its firewall - allow it on Private networks."}))
 	list.Push(V1Obj({key: "partyport", label: "...the party's port", kind: "num", lo: 1024, hi: 65535, def: 47140
@@ -257,10 +262,10 @@ CfgList()
 		, help: "The party's hitter says which round its planned hit goes out in (the earliest its pips allow) and each wizard its place in your side's cast order. On (on the blader's or healer's PC): its blades and traps wait till the hit is due - that very round when it casts before the hitter, else the round before - and meanwhile it plays as with none in hand (Tower Shield, a hit only with nothing else to do). debug.log says so ('party hit round: <hitter>'s hit is due in round 6 ...'). The hitter needs this version too (an older one says nothing: boosts as ever). Off: boosts go on as soon as they can, as before."}))
 	list.Push(V1Obj({key: "partyorders", label: "...the leader plans the team's round (advice only)", kind: "check", def: 0
 		, help: "On every PC of the party (each on this version), and planner on the leader's. Each follower's bot sends the leader's the hand its helper read from the game's memory (read only), with its pips and health. The leader's planner tries the whole team's round in the battle simulator with those hands (its round takes about 1.5 s longer) and sends each follower the card it would have it play. A follower waits up to 3 s in its round for it and only writes it to debug.log ('Plan: the leader would have you play Stormblade (won 80%, 12 tries) ...') - the battle recorder keeps it with what was played. Advice only: nothing is ever cast from it, the follower plays its own way as ever. A follower whose hand isn't in when the leader plans is played its role's way. A round the leader doesn't plan (a kill, a defence, a heal, its bot off) is told at once. No order (an older bot, the leader too slow): its own way - after two rounds in a row with none it stops waiting that battle, after six till an order comes. A blader or healer leader plans too, in a round a follower's hand is in. Off on a PC: it sends, waits for and writes nothing new."}))
-	list.Push(V1Obj({key: "-", label: "TWO CLIENTS ON ONE PC (CARRY MODE)"}))
+	list.Push(V1Obj({key: "-", label: "TWO CLIENTS ON ONE PC (CARRY MODE)", page: "Carry mode", sub: "Two clients on one PC", icon: 0xE748}))
 	list.Push(V1Obj({key: "carrymain", label: "In carry mode's battles the main wizard", kind: "pick", def: 1, picks: ["Plays its own hand", "Blader - boosts the carry", "Healer - heals, else boosts the carry", "Passes - the carry fights alone"]
 		, help: "Carry mode ({key:carry}): two Wizard101 clients on this PC - the main wizard (the one picked with {key:main}, else the window in front when carry mode went on) quests, and the other, the carry, rides along and fights with it. Each round the main plays first, then the carry. Plays its own hand: the main is played as the bot plays any wizard - its own cards, deck and school. Blader: its blades and traps go on the carry (the party's Blader, with the carry as the hitter) and it hits only for a kill or with nothing else to do. Healer: heals whichever of the two is lowest under 'Heal under this %', else boosts as a blader. The carry's name is read from its own game client in the first round it plays - till then the main hits. Passes: the main passes at once and the carry fights alone (as before). Each wizard's blades, traps, planned hit and deck are kept apart."}))
-	list.Push(V1Obj({key: "-", label: "THE OVERLAY (OVER THE GAME)"}))
+	list.Push(V1Obj({key: "-", label: "THE OVERLAY (OVER THE GAME)", page: "Overlay", sub: "Over the game", icon: 0xE81E}))
 	list.Push(V1Obj({key: "overlay", label: "Show the map and the log over the game", kind: "check", def: 0
 		, help: "The zone map round your wizard and the newest log lines (coloured as on the dashboard), drawn see-through over Wizard101 - borderless or windowed, not exclusive full screen - only while Wizard101 is the window in front and not minimised. Clicks go through it to the game, it never takes the focus, and Windows keeps it out of every screen capture: the bot's own screen reading can't see it (nor can your screenshots or recordings). Each time it's switched on a small pink square shows for a moment on the game - the bot checking that. Needs Windows 10 version 2004 or newer and the vision helper (it draws both) - otherwise it stays off and debug.log says why. {key:overlay} or the tray menu switches it too."}))
 	list.Push(V1Obj({key: "overlaymapat", label: "...the map", kind: "pick", def: 2, picks: ["Off", "Top left", "Top right", "Bottom left", "Bottom right"]
@@ -326,38 +331,229 @@ CfgKeyWords(text)
 	return text
 	}
 
-;Opens the window - made afresh, with the values in use now - or brings it to the front if it's open
+;Opens the window - made afresh, with the values in use now - or brings it to the front if it's open. Laid out as GIMP's
+;Preferences (the user asked, 2026-11-30): dark; on the left the list of pages, each with its icon (CfgList's headings);
+;at the top the page's name in a strip; under it the page's settings - a switch for on / off, a box with - and + for a
+;number, a list to pick from - scrolled when they don't all fit; under them the help for what the mouse is over; at the
+;bottom Help, PlayerStats.txt, Reset, OK and Cancel. The size you leave it at and its page are kept (dashboard.ini
+;[settingswin] width, height, page): it opens so again
 CfgShow()
 	{
 	static hooked := 0
-	global CfgCtls, CfgShownVals, CfgHelps, CfgHelpShown, CfgSimple, Cfg, CfgHwnd, CfgReopenX, CfgPending ; (v1 globals it sets)
-	global CfgTabCtl, CfgReopenTab, CfgMadeW, CfgMadeH
+	global CfgCtls, CfgShownVals, CfgHelps, CfgHelpShown, CfgSimple, Cfg, CfgHwnd, CfgReopenX, CfgReopenY, CfgPending ; (v1 globals it sets)
+	global CfgTree, CfgTreeIds, CfgPages, CfgPageOn, CfgParts, CfgSteps, CfgReopenTab
 	if (CfgHwnd && WinExist("ahk_id " CfgHwnd))
 		{
 		WinActivate("ahk_id " CfgHwnd)
 		return
 		}
-	;(the help line follows the mouse: WM_MOUSEMOVE)
+	;(the help follows the mouse: WM_MOUSEMOVE. A page's scroll bar: WM_VSCROLL; the wheel over a page scrolls it - not a
+	;list or number under the mouse: WM_MOUSEWHEEL. - and + held down step on: WM_LBUTTONDOWN, WM_LBUTTONDBLCLK; Up and
+	;Down in a number's box step it: WM_KEYDOWN)
 	if (!hooked)
-		OnMessage(0x200, CfgHover), hooked := 1
-	CfgCtls := V1Obj(), CfgShownVals := V1Obj(), CfgHelps := V1Obj(), CfgHelpShown := ""
-	CfgSimple := ViewSimple("settings")
+		{
+		OnMessage(0x200, CfgHover), OnMessage(0x115, CfgVScroll), OnMessage(0x20A, CfgWheel)
+		OnMessage(0x201, CfgStepDown), OnMessage(0x203, CfgStepDown), OnMessage(0x100, CfgStepKey)
+		hooked := 1
+		}
 	;(v1: Gui, Cfg:New destroyed a Cfg window still there)
-	try Cfg.Destroy()
-	;(its edges and corners can be dragged: let go, it's made again at that size - CfgResizeDone. No maximize: made
-	;again it wouldn't stay maximized)
-	CfgTabCtl := "", CfgMadeW := "", CfgMadeH := ""
-	Cfg := Gui("+Resize -MaximizeBox", "Wizard101 bot " BotVersion() " - settings"), CfgHwnd := Cfg.Hwnd
+	CfgDestroy()
+	CfgCtls := V1Obj(), CfgShownVals := V1Obj(), CfgHelps := V1Obj(), CfgHelpShown := ""
+	CfgPages := V1Obj(), CfgTreeIds := V1Obj(), CfgSteps := V1Obj(), CfgParts := V1Obj(), CfgPageOn := ""
+	CfgSimple := ViewSimple("settings")
+	;(-DPIScale: every place and size here is in pixels - CfgPx turns window units, 96 an inch, into them - as the scroll
+	;bars and the switches' and buttons' own drawing are. WS_CLIPCHILDREN: no flicker of the window's own grey over them)
+	Cfg := Gui("+Resize -DPIScale +0x2000000", "Wizard101 bot " BotVersion() " - settings"), CfgHwnd := Cfg.Hwnd
 	Cfg.OnEvent("Close", CfgGuiClose)
 	Cfg.OnEvent("Escape", CfgGuiEscape)
 	Cfg.OnEvent("Size", CfgGuiSize)
-	;(v1: Gui, Cfg:Color, 1B1D22, 111317 - the window's colour, and 111317 behind every Edit and DropDownList: v2 gives
-	;each of those its own Background111317 below)
-	Cfg.BackColor := "1B1D22"
-	Cfg.MarginX := 12, Cfg.MarginY := 10
-	;(next to the dashboard when it's up, else in the middle of the main monitor - all of it on that monitor: the
-	;settings in columns (CfgPlace) as tall and as many as fit it, with the help line and the buttons under them; more
-	;columns than fit its width: a tab for each heading, its settings in columns inside it)
+	Cfg.BackColor := "3C3C3C"
+	Cfg.MarginX := 0, Cfg.MarginY := 0
+	CfgDarkFrame(CfgHwnd)
+	;(the pages: each heading's settings that the view shows. One under the setting before it ("...pets too") goes
+	;indented under it, and that one's name is bold - as GIMP's sections)
+	cfgOrder := [], cfgPg := ""
+	for each, cfgS in CfgViewList()
+		{
+		if (cfgS.key = "|")
+			continue
+		if (cfgS.key = "-")
+			{
+			cfgPg := V1Obj({name: cfgS.page, sub: cfgS.sub, icon: cfgS.icon, rows: [], pos: 0, viewH: 0, contentH: 0, gui: "", lw: "", lh: ""})
+			CfgPages[cfgS.page] := cfgPg, cfgOrder.Push(cfgS.page)
+			continue
+			}
+		cfgUnder := SubStr(cfgS.label, 1, 3) = "..."
+		if (cfgUnder && cfgPg.rows.Length && !cfgPg.rows[cfgPg.rows.Length].child)
+			cfgPg.rows[cfgPg.rows.Length].parent := true
+		cfgPg.rows.Push(V1Obj({s: cfgS, child: cfgUnder, parent: false}))
+		}
+	;(how tall a number's box is in the pages' font - the lists, buttons and switches are made to match - and one line of
+	;a setting's name)
+	Cfg.SetFont("s10 w400", "Segoe UI")
+	cfgProbe := Cfg.Add("Edit", "x0 y0 w" CfgPx(60) " r1 Hidden", "0")
+	cfgEh := 0
+	cfgProbe.GetPos(, , , &cfgEh)
+	CfgParts.ctlH := cfgEh, CfgParts.lineH := CfgTextH(cfgProbe, CfgPx(1000), "Ag")
+	;(the list of pages, on the left: each with its icon, drawn from Windows' own Segoe MDL2 Assets font; rows 28 high,
+	;drawn off the screen first, in GIMP's colours - CfgTreeDraw)
+	cfgIl := IL_Create(cfgOrder.Length + 1, 1, false), CfgParts.il := cfgIl
+	Cfg.SetFont("s10 w400 cDCDCDC", "Segoe UI")
+	CfgTree := Cfg.Add("TreeView", "x0 y0 w100 h100 -Lines -Buttons -HScroll +0x1020 -E0x200 +Border Background242424 cDCDCDC ImageList" cfgIl)
+	SendMessage(0x111B, CfgPx(28), 0, CfgTree)
+	SendMessage(0x112C, 0x4, 0x4, CfgTree)
+	CfgTree.OnNotify(-12, CfgTreeDraw)
+	CfgTree.OnEvent("ItemSelect", CfgTreePick)
+	cfgWant := CfgReopenTab != "" ? CfgReopenTab : IniRead(A_ScriptDir "\dashboard.ini", "settingswin", "page", "")
+	CfgReopenTab := "", cfgPick := 0
+	for each, cfgName in cfgOrder
+		{
+		cfgHi := CfgGlyphIcon(CfgPages[cfgName].icon, SysGet(49))
+		cfgN := cfgHi ? IL_Add(cfgIl, "HICON:" cfgHi) : 0
+		cfgId := CfgTree.Add(cfgName, 0, "Icon" cfgN)
+		CfgTreeIds[cfgId] := cfgName
+		if (!cfgPick || cfgName = cfgWant)
+			cfgPick := cfgId
+		}
+	;(under it: Show all settings - every one, or only the most used ones. A switch in the default colour, as the pages')
+	Cfg.SetFont("cDefault")
+	CfgParts.all := Cfg.Add("Checkbox", "x0 y0 w" CfgPx(40) " h" CfgPx(20) (CfgSimple ? "" : " Checked"))
+	CfgParts.all.OnNotify(-12, CfgDrawSwitch)
+	CfgParts.all.OnEvent("Click", CfgViewToggle.Bind("Normal"))
+	Cfg.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	CfgParts.allText := Cfg.Add("Text", "x0 y0 w10 h10 +0x380", "Show all settings")
+	CfgParts.allText.OnEvent("Click", CfgViewToggle.Bind("Normal"))
+	cfgAllHelp := "On: every setting. Off: only the most used ones - the others keep their values. (Changes not saved yet to one it would hide are saved first.)"
+	CfgHelps[CfgParts.all.Hwnd + 0] := cfgAllHelp, CfgHelps[CfgParts.allText.Hwnd + 0] := cfgAllHelp
+	;(the strip at the top: the page's name, what it's about under it when it says, its icon on the right -
+	;CfgHeadLayout. Tiles side by side, none over another)
+	CfgParts.headPad := Cfg.Add("Text", "x0 y0 w10 h10 Background373737")
+	Cfg.SetFont("s13 w600 cDCDCDC", "Segoe UI")
+	CfgParts.headTitle := Cfg.Add("Text", "x0 y0 w10 h10 +0x280 Background373737")
+	Cfg.SetFont("s9 w400 cA8A8A8", "Segoe UI")
+	CfgParts.headSub := Cfg.Add("Text", "x0 y0 w10 h10 +0x280 Background373737")
+	Cfg.SetFont("s20 w400 cDCDCDC", "Segoe MDL2 Assets")
+	CfgParts.headIcon := Cfg.Add("Text", "x0 y0 w10 h10 +0x281 Background373737")
+	;(each page: a window of its own inside this one, with its scroll bar - CfgPageLayout places its rows, CfgPageScroll
+	;scrolls them. Made before the buttons: Tab goes from the list of pages to the page, then to the buttons)
+	for each, cfgName in cfgOrder
+		{
+		cfgPg := CfgPages[cfgName]
+		cfgG := Gui("-Caption -DPIScale +Parent" CfgHwnd " +0x200000 +E0x10000")
+		cfgG.BackColor := "3C3C3C", cfgG.MarginX := 0, cfgG.MarginY := 0
+		cfgG.OnEvent("Escape", CfgGuiEscape)
+		cfgPg.gui := cfgG
+		CfgTheme(cfgG.Hwnd, "DarkMode_Explorer")
+		for each, cfgR in cfgPg.rows
+			{
+			cfgS := cfgR.s
+			cfgV := Stats.Has(cfgS.key) ? Stats[cfgS.key] : cfgS.def
+			;(a wizard's own value - storm.killmargin... - is used when it fights as that school; the window doesn't
+			;change it, so the help says where it is)
+			cfgHelp := CfgKeyWords(cfgS.help)
+			for each, cfgSch in ["storm", "fire", "ice", "life", "death", "myth", "balance"]
+				if (Stats.Has(cfgSch "." cfgS.key))
+					cfgHelp .= "  Your " cfgSch " wizard has its own: " cfgSch "." cfgS.key ":" Stats[cfgSch "." cfgS.key] " in PlayerStats.txt (change it there)."
+			;(its name: a * before the ones seen working in the game - CfgTried; one under the setting before it without
+			;its "..." - "...pets too": "Pets too"; a number's unit - "(ms)" - after its box instead)
+			cfgText := (CfgTried().Has(cfgS.key) ? "* " : "") cfgS.label
+			cfgText := RegExReplace(cfgText, "^(\* )?\.\.\.\s*(.)", "$1$U2")
+			cfgUnit := ""
+			if (cfgS.kind = "num" && RegExMatch(cfgText, "\s*\((ms|%|s|minutes|degrees|game units|rounds)(?:[,;]\s*([^)]*))?\)$", &cfgM))
+				cfgUnit := cfgM[1], cfgText := SubStr(cfgText, 1, cfgM.Pos[0] - 1) (cfgM[2] != "" ? " (" cfgM[2] ")" : "")
+			;(a label the mouse can be over - SS_NOTIFY -, one line centred in its row - SS_CENTERIMAGE, CfgPageLayout
+			;takes it off for two -, an & in it shown as one - SS_NOPREFIX)
+			cfgG.SetFont("s10 " (cfgR.parent ? "w600" : "w400") " cDCDCDC", "Segoe UI")
+			cfgR.label := cfgG.Add("Text", "x0 y0 w10 h10 +0x380", cfgText)
+			cfgG.SetFont("s10 w400 cDCDCDC", "Segoe UI")
+			;(a change not saved before the view was switched: shown, still to be saved - cfgV stays what's in use)
+			cfgNew := (IsObject(CfgPending) && CfgPending.Has(cfgS.key)) ? CfgPending[cfgS.key] : ""
+			if (cfgS.kind = "check")
+				{
+				cfgV := cfgV ? 1 : 0
+				;(a check box drawn as a switch - CfgDrawSwitch. In the default colour: one of its own would have AutoHotkey
+				;take Windows' theme off it, and with it the drawing it lets the switch do)
+				cfgG.SetFont("cDefault")
+				cfgC := cfgG.Add("Checkbox", "x0 y0 w" CfgPx(44) " h" CfgPx(22) " Checked" (cfgNew != "" ? cfgNew : cfgV))
+				cfgC.OnNotify(-12, CfgDrawSwitch)
+				}
+			else if (cfgS.kind = "pick")
+				{
+				cfgV := Max(1, Min(cfgS.picks.Length, Round(cfgV)))
+				cfgC := cfgG.Add("DropDownList", "x0 y0 w" CfgPx(200) " R" Min(12, cfgS.picks.Length) " AltSubmit Background242424 Choose" (cfgNew != "" ? cfgNew : cfgV), cfgS.picks)
+				CfgTheme(cfgC.Hwnd, "DarkMode_CFD")
+				;(its list, dropped down, wide enough for its longest picks - CB_SETDROPPEDWIDTH; never narrower than it)
+				SendMessage(0x160, CfgPx(330), 0, cfgC)
+				;(as tall as a number's box: CB_SETITEMHEIGHT of its shown part)
+				cfgDh := 0
+				cfgC.GetPos(, , , &cfgDh)
+				if (cfgDh != CfgParts.ctlH)
+					SendMessage(0x153, -1, SendMessage(0x154, -1, 0, cfgC) + CfgParts.ctlH - cfgDh, cfgC)
+				}
+			else
+				{
+				cfgV := Round(cfgV)
+				;(no more digits than its range's top has - Limit: a number typed past it - a network PIN of 9 digits -
+				;never brought down to the top silently as OK closes the window)
+				cfgC := cfgG.Add("Edit", "x0 y0 w" CfgPx(84) " h" CfgParts.ctlH " Number Limit" StrLen(cfgS.hi) " Background242424", cfgNew != "" ? cfgNew : cfgV)
+				CfgTheme(cfgC.Hwnd, "DarkMode_CFD")
+				;(- and + by it: a step down or up within its range - CfgStepDown; not in Tab's way: Up and Down in the box
+				;do the same)
+				cfgG.SetFont("s11 w400 cDCDCDC", "Segoe UI")
+				cfgR.minus := cfgG.Add("Button", "x0 y0 w10 h10 -Tabstop", Chr(0x2212))
+				cfgR.plus := cfgG.Add("Button", "x0 y0 w10 h10 -Tabstop", "+")
+				cfgG.SetFont("s9 w400 cA8A8A8", "Segoe UI")
+				cfgR.unit := cfgG.Add("Text", "x0 y0 w10 h10 +0x380", cfgUnit)
+				for each, cfgB in [cfgR.minus, cfgR.plus]
+					{
+					cfgB.OnNotify(-12, CfgDrawButton)
+					CfgSteps[cfgB.Hwnd + 0] := V1Obj({edit: cfgC, s: cfgS, by: each = 1 ? -1 : 1})
+					CfgHelps[cfgB.Hwnd + 0] := cfgHelp
+					}
+				CfgSteps[cfgC.Hwnd + 0] := V1Obj({edit: cfgC, s: cfgS, by: 0})
+				CfgHelps[cfgR.unit.Hwnd + 0] := cfgHelp
+				}
+			cfgC.OnEvent("Focus", CfgSeen)
+			cfgR.ctl := cfgC
+			CfgCtls[cfgS.key] := cfgC.Hwnd, CfgShownVals[cfgS.key] := cfgV
+			CfgHelps[cfgR.label.Hwnd + 0] := cfgHelp, CfgHelps[cfgC.Hwnd + 0] := cfgHelp
+			}
+		;(shown once, hidden, at a size of its own: a later Show doesn't size it to its controls - CfgLayout places it)
+		cfgG.Show("Hide x0 y0 w" CfgPx(100) " h" CfgPx(100))
+		}
+	CfgPending := ""
+	;(under the pages: the help for what the mouse is over - a long one scrolls)
+	Cfg.SetFont("s9 w400 cA8A8A8", "Segoe UI")
+	cfgHelpBox := Cfg.Add("Edit", "x0 y0 w10 h10 vCfgHelpText ReadOnly Multi -E0x200 +VScroll -Tabstop Background3C3C3C", "* = seen working in the game. Point at a setting to see what it does. Each is a line in PlayerStats.txt: OK writes the ones you changed there and the bot uses them at once." (CfgSimple ? " These are the most used ones - Show all settings shows the rest." : ""))
+	CfgTheme(cfgHelpBox.Hwnd, "DarkMode_Explorer")
+	;(the buttons, drawn dark - CfgDrawButton: Help and PlayerStats.txt on the left, Reset, OK and Cancel on the right)
+	Cfg.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	CfgParts.help := Cfg.Add("Button", "x0 y0 w10 h10", "Help")
+	CfgParts.help.OnEvent("Click", CfgReadMe)
+	CfgParts.file := Cfg.Add("Button", "x0 y0 w10 h10", "PlayerStats.txt")
+	CfgParts.file.OnEvent("Click", CfgOpenFile.Bind("Normal"))
+	CfgParts.reset := Cfg.Add("Button", "x0 y0 w10 h10", "Reset")
+	CfgParts.reset.OnEvent("Click", CfgDefaults.Bind("Normal"))
+	CfgParts.ok := Cfg.Add("Button", "x0 y0 w10 h10 Default", "OK")
+	CfgParts.ok.OnEvent("Click", CfgSave.Bind("Normal"))
+	CfgParts.cancel := Cfg.Add("Button", "x0 y0 w10 h10", "Cancel")
+	CfgParts.cancel.OnEvent("Click", CfgGuiClose.Bind("Normal"))
+	for each, cfgB in [CfgParts.help, CfgParts.file, CfgParts.reset, CfgParts.ok, CfgParts.cancel]
+		cfgB.OnNotify(-12, CfgDrawButton)
+	CfgHelps[CfgParts.help.Hwnd + 0] := "The bot's README.txt in Notepad - what each part of the bot does."
+	CfgHelps[CfgParts.file.Hwnd + 0] := "PlayerStats.txt in Notepad: every setting is a line in it."
+	CfgHelps[CfgParts.reset.Hwnd + 0] := "Every setting back to its default in the window - OK saves them, Cancel leaves them as they were."
+	CfgHelps[CfgParts.ok.Hwnd + 0] := "Saves the settings you changed to PlayerStats.txt - the bot uses them at once - and closes the window."
+	CfgHelps[CfgParts.cancel.Hwnd + 0] := "Closes the window - changes you haven't saved are left out."
+	Cfg.SetFont("s9 w400 cB9E2B9", "Segoe UI")
+	;(the note - what OK, Reset... did: one line, ... at its end when it's cut short - SS_ENDELLIPSIS; pointed at, the
+	;whole of it in the help - CfgHover)
+	Cfg.Add("Text", "x0 y0 w10 h10 vCfgNote +0x4380")
+	;(its size: as you left it (dashboard.ini [settingswin] width, height - window units), else 900 x 580; no bigger than
+	;its monitor. Next to the dashboard when it's up, else in the middle of the main monitor)
+	cfgW := IniRead(A_ScriptDir "\dashboard.ini", "settingswin", "width", "")
+	cfgH := IniRead(A_ScriptDir "\dashboard.ini", "settingswin", "height", "")
+	cfgW := CfgPx(IsInteger(cfgW) && cfgW >= 640 ? cfgW : 900), cfgH := CfgPx(IsInteger(cfgH) && cfgH >= 420 ? cfgH : 580)
 	cfgPos := "", cfgAtX := A_ScreenWidth // 2, cfgAtY := A_ScreenHeight // 2
 	if (DashHwnd && DashShown)
 		{
@@ -375,133 +571,21 @@ CfgShow()
 	if (CfgReopenX != "")
 		cfgPos := "x" CfgReopenX " y" CfgReopenY " ", cfgAtX := CfgReopenX, cfgAtY := CfgReopenY, CfgReopenX := ""
 	DashMonitorAt(cfgAtX, cfgAtY, &cfgML, &cfgMT, &cfgMR, &cfgMB)
-	cfgMaxY := Max(300, Floor((cfgMB - cfgMT) * 96 / A_ScreenDPI) - 140)
-	;(column n's right edge: 434 + 432 (n - 1), and the window's frame)
-	cfgMaxCols := Max(1, (Floor((cfgMR - cfgML) * 96 / A_ScreenDPI) - 24 - 434) // 432 + 1)
-	;(a size you gave it - dragged its edge or corner: dashboard.ini [settingswin], its inside at 100% display scaling -
-	;as many rows and columns as fit that, no more than fit the monitor. Under the settings: the help line and the
-	;buttons, 86 (CfgPlace keeps the settings above maxY); column n's right edge 432n - 10, and the margin)
-	cfgWantW := IniRead(A_ScriptDir "\dashboard.ini", "settingswin", "w", "")
-	cfgWantH := IniRead(A_ScriptDir "\dashboard.ini", "settingswin", "h", "")
-	if (IsInteger(cfgWantH) && cfgWantH > 0)
-		cfgMaxY := Min(cfgMaxY, Max(300, cfgWantH - 86))
-	if (IsInteger(cfgWantW) && cfgWantW > 0)
-		cfgMaxCols := Min(cfgMaxCols, Max(1, (cfgWantW - 2) // 432))
-	cfgPlan := CfgPlace(cfgMaxY, false)
-	if (cfgPlan.cols > cfgMaxCols)
+	;(never so short that the list of pages needs a scroll bar - Windows' light one in the dark window: every page's
+	;row, 28 high, its border, the switch under it, the buttons, the gaps - when its monitor has the room)
+	cfgMinH := Max(CfgPx(420), cfgOrder.Length * CfgPx(28) + 2 + 3 * CfgPx(12) + CfgPx(30) + CfgPx(34))
+	cfgW := Max(CfgPx(320), Min(cfgW, cfgMR - cfgML - CfgPx(16))), cfgH := Max(CfgPx(240), Min(Max(cfgH, cfgMinH), cfgMB - cfgMT - CfgPx(48)))
+	if (cfgPos = "")
+		cfgPos := "x" cfgML + (cfgMR - cfgML - cfgW) // 2 " y" cfgMT + (cfgMB - cfgMT - cfgH) // 2 " "
+	Cfg.Opt("+MinSize" Min(cfgW, CfgPx(640)) "x" Min(cfgH, cfgMinH))
+	CfgLayout(cfgW, cfgH)
+	if (cfgPick)
 		{
-		;(the tabs' buttons above the settings, its frame below them - as many rows of buttons as the names need at the
-		;window's width: a narrow window (one column on a 1920x1080 screen) wraps them to 2 or 3 rows, so the settings
-		;start under the last row, measured (CfgTabsTop) - not under the first, hidden behind the others. At least 6 rows
-		;of settings under them, however short it was dragged: else more tabs, more rows of buttons, and no room left)
-		cfgTop := 44
-		Loop 6
-			{
-			cfgPlan := CfgPlace(Max(cfgTop + 6 * 28, cfgMaxY - 10 - (cfgTop - 44)), true, cfgTop, cfgMaxCols)
-			cfgTabNames := ""
-			for each, cfgT in cfgPlan.tabs
-				cfgTabNames .= (cfgTabNames = "" ? "" : "|") cfgT
-			cfgNeed := CfgTabsTop(432 * cfgPlan.cols + 6, cfgTabNames)
-			if (cfgNeed <= cfgTop || A_Index = 6)
-				break
-			cfgTop := cfgNeed
-			}
-		Cfg.SetFont("s9 w600 cF2F2F2", "Segoe UI")
-		Tab := Cfg.Add("Tab3", "x6 y8 w" 432 * cfgPlan.cols + 6 " h" cfgPlan.bottom + 2 " +Buttons -Theme", StrSplit(cfgTabNames, "|"))
-		CfgTabCtl := Tab
+		CfgTree.Modify(cfgPick, "Select")
+		CfgPageShow(CfgTreeIds[cfgPick])
 		}
-	cfgTab := 0
-	for each, cfgAt in cfgPlan.items
-		{
-		cfgS := cfgAt.s, cfgX := cfgAt.x, cfgY := cfgAt.y
-		if (cfgAt.tab != cfgTab)
-			{
-			cfgTab := cfgAt.tab
-			Tab.UseTab(cfgTab)
-			}
-		if (cfgS.key = "-")
-			{
-			Cfg.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-			Cfg.Add("Text", "x" cfgX " y" cfgY " w410 h18", cfgS.label)
-			continue
-			}
-		cfgV := Stats.Has(cfgS.key) ? Stats[cfgS.key] : cfgS.def
-		;(a wizard's own value - storm.killmargin... - is used when it fights as that school; the window doesn't
-		;change it, so the help says where it is)
-		cfgHelp := CfgKeyWords(cfgS.help)
-		for each, cfgSch in ["storm", "fire", "ice", "life", "death", "myth", "balance"]
-			if (Stats.Has(cfgSch "." cfgS.key))
-				cfgHelp .= "  Your " cfgSch " wizard has its own: " cfgSch "." cfgS.key ":" Stats[cfgSch "." cfgS.key] " in PlayerStats.txt (change it there)."
-		;(a label the mouse can be over - SS_NOTIFY - and its control right of it)
-		cfgW := (cfgS.kind = "pick") ? 90 : 300
-		Cfg.SetFont("s9 w400 cDADADA", "Segoe UI")
-		;(a * before the ones seen working in the game - CfgTried)
-		cfgL := Cfg.Add("Text", "x" cfgX " y" cfgY + 3 " w" cfgW " h18 +0x100", (CfgTried().Has(cfgS.key) ? "* " : "") cfgS.label).Hwnd
-		cfgCx := cfgX + cfgW + 8
-		;(a change not saved before the view was switched: shown, still to be saved - cfgV stays what's in use)
-		cfgNew := (IsObject(CfgPending) && CfgPending.Has(cfgS.key)) ? CfgPending[cfgS.key] : ""
-		if (cfgS.kind = "check")
-			{
-			cfgV := cfgV ? 1 : 0
-			cfgC := Cfg.Add("Checkbox", "x" cfgCx " y" cfgY + 3 " w18 h18 Checked" (cfgNew != "" ? cfgNew : cfgV)).Hwnd
-			}
-		else if (cfgS.kind = "pick")
-			{
-			cfgV := Max(1, Min(cfgS.picks.Length, Round(cfgV)))
-			;(v1's cfgList - cfgListVar: v2 has the function CfgList by that name)
-			cfgListVar := ""
-			for each, cfgP in cfgS.picks
-				cfgListVar .= (cfgListVar = "" ? "" : "|") cfgP
-			cfgC := Cfg.Add("DropDownList", "x" cfgCx " y" cfgY " w312 AltSubmit Background111317 Choose" (cfgNew != "" ? cfgNew : cfgV), StrSplit(cfgListVar, "|")).Hwnd
-			}
-		else
-			{
-			cfgV := Round(cfgV)
-			cfgC := Cfg.Add("Edit", "x" cfgCx " y" cfgY " w70 h22 Number Right Background111317", cfgNew != "" ? cfgNew : cfgV).Hwnd
-			;(0x80: no thousands commas)
-			cfgU := Cfg.Add("UpDown", "Range" cfgS.lo "-" cfgS.hi " 0x80", cfgNew != "" ? cfgNew : cfgV).Hwnd
-			CfgHelps[cfgU + 0] := cfgHelp
-			}
-		CfgCtls[cfgS.key] := cfgC, CfgShownVals[cfgS.key] := cfgV
-		CfgHelps[cfgL + 0] := cfgHelp, CfgHelps[cfgC + 0] := cfgHelp
-		}
-	if (cfgTab)
-		Tab.UseTab()
-	;(made again - its edge dragged: CfgRemake - on the tab it was on if it has that one still, else on the first part
-	;of it - "Health" for "Health (2)")
-	if (IsObject(CfgTabCtl) && CfgReopenTab != "")
-		{
-		cfgBase := RegExReplace(CfgReopenTab, " \(\d+\)$"), cfgPick := 0
-		for each, cfgT in cfgPlan.tabs
-			if (cfgT == CfgReopenTab)
-				cfgPick := each
-			else if (!cfgPick && cfgT == cfgBase)
-				cfgPick := each
-		if (cfgPick)
-			CfgTabCtl.Choose(cfgPick)
-		}
-	CfgReopenTab := ""
-	cfgY := cfgPlan.bottom + (cfgTab ? 14 : 6)
-	Cfg.SetFont("s9 w400 c9AA0A6", "Segoe UI")
-	cfgHelpW := 432 * cfgPlan.cols - 32
-	CfgPending := ""
-	Cfg.Add("Text", "x12 y" cfgY " w" cfgHelpW " h36 vCfgHelpText", "* = seen working in the game. Point at a setting to see what it does. Each is a line in PlayerStats.txt: Save writes them there and the bot uses them at once." (CfgSimple ? " These are the most used ones - All settings shows the rest." : ""))
-	cfgY += 44
-	Cfg.SetFont("s9 w400 c000000", "Segoe UI")
-	ogcButtonSave := Cfg.Add("Button", "x12 y" . cfgY . " w90 h26 Default", "Save")
-	ogcButtonSave.OnEvent("Click", CfgSave.Bind("Normal"))
-	ogcButtonDefaults := Cfg.Add("Button", "x+8 yp w90 h26", "Defaults")
-	ogcButtonDefaults.OnEvent("Click", CfgDefaults.Bind("Normal"))
-	ogcButtonOpenPlayerStatstxt := Cfg.Add("Button", "x+8 yp w150 h26", "Open PlayerStats.txt")
-	ogcButtonOpenPlayerStatstxt.OnEvent("Click", CfgOpenFile.Bind("Normal"))
-	ogcButtonClose := Cfg.Add("Button", "x+8 yp w90 h26", "Close")
-	ogcButtonClose.OnEvent("Click", CfgGuiClose.Bind("Normal"))
-	Cfg.Add("Button", "x+8 yp w110 h26", CfgSimple ? "All settings" : "Fewer settings").OnEvent("Click", CfgViewToggle.Bind("Normal"))
-	Cfg.SetFont("s9 w400 cB9E2B9", "Segoe UI")
-	ogcTextCfgNote := Cfg.Add("Text", "x+14 yp+5 w370 h18 vCfgNote")
-	Cfg.Title := "Wizard101 bot " BotVersion() " - settings"
-	Cfg.Show(cfgPos "AutoSize")
-	;(all of it on that monitor - its Save button too: moved up and left as far as it needs)
+	Cfg.Show(cfgPos "w" cfgW " h" cfgH)
+	;(all of it on that monitor - its OK button too: moved up and left as far as it needs)
 	;(v1: WinGetPos of a window not found - hidden, DetectHiddenWindows off - gave blanks: no move; v2 throws, and
 	;unsets the output variables first - the blanks are set in the catch)
 	try WinGetPos(&cfgWx, &cfgWy, &cfgWw, &cfgWh, "ahk_id " CfgHwnd)
@@ -513,46 +597,590 @@ CfgShow()
 		if (cfgNx != cfgWx || cfgNy != cfgWy)
 			try WinMove(cfgNx, cfgNy, , , "ahk_id " CfgHwnd)  ; (v1: WinMove on a window gone did nothing)
 		}
-	;(the size it was made at: a size event that leaves it so isn't a resize - CfgResizeDone. Dragged no narrower than
-	;its row of buttons, nor shorter than 300 of settings and what's under them)
-	try
-		{
-		Cfg.GetClientPos(, , &CfgMadeW, &CfgMadeH)
-		ogcTextCfgNote.GetPos(&cfgNoteX, , &cfgNoteW)
-		Cfg.Opt("+MinSize" Min(CfgMadeW, cfgNoteX + cfgNoteW + 12) "x" Min(CfgMadeH, 300 + 86))
-		}
 	}
 
-;The window's size changed - its edge or corner dragged (or Windows' snapping, a monitor at another scale): once that's
-;done, CfgResizeDone (each change till then puts it off)
+;n window units (96 an inch) in pixels on this screen - the window is made without AutoHotkey's own scaling (-DPIScale)
+CfgPx(n)
+	{
+	return Round(n * A_ScreenDPI / 96)
+	}
+
+;Everything in the window placed for its inside's size w x h (pixels): the list of pages and its switch on the left, the
+;strip at the top, the page on show under it (the others when they're shown - CfgPageShow), the help under that, the
+;buttons along the bottom
+CfgLayout(w, h)
+	{
+	m := CfgPx(12), lw := CfgPx(210), gap := CfgPx(14), headH := CfgPx(60), bh := CfgPx(30), helpH := CfgPx(60), allH := CfgPx(34)
+	by := h - m - bh
+	CfgTree.Move(m, m, lw, Max(CfgPx(60), by - m - allH - m))
+	sy := by - m - allH + (allH - CfgPx(20)) // 2
+	CfgParts.all.Move(m + CfgPx(2), sy, CfgPx(40), CfgPx(20))
+	CfgParts.allText.Move(m + CfgPx(50), sy, lw - CfgPx(50), CfgPx(20))
+	rx := m + lw + gap, rw := Max(CfgPx(200), w - rx - m)
+	CfgParts.hx := rx, CfgParts.hy := m, CfgParts.hw := rw, CfgParts.hh := headH
+	CfgHeadLayout()
+	py := m + headH + CfgPx(8), ph := Max(CfgPx(60), by - m - helpH - CfgPx(8) - py)
+	Cfg["CfgHelpText"].Move(rx, py + ph + CfgPx(8), rw, helpH)
+	CfgHelpFit()
+	bw := CfgPx(84), bg := CfgPx(8), fw := CfgPx(120)
+	CfgParts.help.Move(m, by, bw, bh)
+	CfgParts.file.Move(m + bw + bg, by, fw, bh)
+	CfgParts.cancel.Move(w - m - bw, by, bw, bh)
+	CfgParts.ok.Move(w - m - 2 * bw - bg, by, bw, bh)
+	CfgParts.reset.Move(w - m - 3 * bw - 2 * bg, by, bw, bh)
+	nx := m + bw + bg + fw + CfgPx(14)
+	Cfg["CfgNote"].Move(nx, by, Max(0, w - m - 3 * bw - 2 * bg - CfgPx(14) - nx), bh)
+	CfgParts.pw := rw, CfgParts.ph := ph
+	for name, pg in CfgPages
+		DllCall("MoveWindow", "Ptr", pg.gui.Hwnd, "Int", rx, "Int", py, "Int", rw, "Int", ph, "Int", 1)
+	;(all of it to be drawn again - RDW_INVALIDATE, RDW_ERASE, RDW_ALLCHILDREN - before the page on show is laid out:
+	;its own drawing at once - CfgPageLayout's RDW_UPDATENOW - is then its only one, not one more after it)
+	DllCall("RedrawWindow", "Ptr", CfgHwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x85)
+	if (CfgPages.Has(CfgPageOn))
+		CfgPageLayout(CfgPages[CfgPageOn])
+	}
+
+;The strip at the top placed: the page's name - over what the page is about, when it says - and its icon on the right
+CfgHeadLayout()
+	{
+	x := CfgParts.hx, y := CfgParts.hy, w := CfgParts.hw, h := CfgParts.hh
+	if (x = "")
+		return
+	sub := CfgPages.Has(CfgPageOn) ? CfgPages[CfgPageOn].sub : ""
+	pad := CfgPx(14), iw := CfgPx(60), th := sub = "" ? h : CfgPx(38)
+	CfgParts.headPad.Move(x, y, pad, h)
+	CfgParts.headTitle.Move(x + pad, y, w - pad - iw, th)
+	CfgParts.headSub.Move(x + pad, y + th, w - pad - iw, h - th)
+	CfgParts.headSub.Visible := sub != ""
+	CfgParts.headIcon.Move(x + w - iw, y, iw, h)
+	}
+
+;A page shown in the window, the one on show before hidden; its name and icon in the strip at the top. Laid out first
+;when the window's size changed since it last was
+CfgPageShow(name)
+	{
+	global CfgPageOn ; (v1 globals it sets)
+	if (!IsObject(CfgPages) || !CfgPages.Has(name) || name == CfgPageOn)
+		return
+	pg := CfgPages[name]
+	if (pg.lw != CfgParts.pw || pg.lh != CfgParts.ph)
+		CfgPageLayout(pg)
+	if (CfgPages.Has(CfgPageOn))
+		CfgPages[CfgPageOn].gui.Hide()
+	CfgPageOn := name
+	CfgParts.headTitle.Value := name
+	CfgParts.headSub.Value := pg.sub
+	CfgParts.headIcon.Value := pg.icon ? Chr(pg.icon) : ""
+	CfgHeadLayout()
+	pg.gui.Show("NA")
+	}
+
+;A page's rows placed for the pages' size now (CfgParts.pw x ph): the names on the left - wrapped onto more lines when
+;they don't fit one -, the switches, boxes and lists in a column on the right, as GIMP has them. The scroll bar's room is
+;kept whether it shows or not
+CfgPageLayout(pg)
+	{
+	w := CfgParts.pw, h := CfgParts.ph
+	;(not drawn while its rows move: once, at the end)
+	DllCall("SendMessage", "Ptr", pg.gui.Hwnd, "UInt", 0xB, "Ptr", 0, "Ptr", 0)
+	ctlH := CfgParts.ctlH, inner := w - SysGet(2) - CfgPx(14)
+	;(the column at least a box, its - and +, and the longest unit - "game units" - wide: a narrow window wraps the
+	;names instead of cutting the units off. Not far from the names in a wide one: no further right than GIMP has it)
+	colW := Max(CfgPx(230), Min(CfgPx(300), inner * 45 // 100))
+	cx := Min(inner - colW, CfgPx(420)), ew := CfgPx(84), bw := CfgPx(30)
+	y := CfgPx(6) - pg.pos
+	for each, r in pg.rows
+		{
+		ind := r.child ? CfgPx(18) : 0
+		lw := Max(CfgPx(60), cx - CfgPx(14) - ind)
+		th := CfgTextH(r.label, lw)
+		one := th <= CfgParts.lineH
+		rh := Max(CfgPx(40), th + CfgPx(14))
+		r.label.Opt(one ? "+0x200" : "-0x200")
+		r.label.Move(ind, one ? y : y + (rh - th) // 2, lw, one ? rh : th)
+		cy := y + (rh - ctlH) // 2
+		if (r.s.kind = "check")
+			r.ctl.Move(cx, y + (rh - CfgPx(22)) // 2)
+		else if (r.s.kind = "pick")
+			r.ctl.Move(cx, cy, colW)
+		else
+			{
+			r.ctl.Move(cx, cy, ew, ctlH)
+			r.minus.Move(cx + ew + CfgPx(4), cy, bw, ctlH)
+			r.plus.Move(cx + ew + CfgPx(6) + bw, cy, bw, ctlH)
+			ux := cx + ew + CfgPx(16) + 2 * bw
+			r.unit.Move(ux, cy, Max(CfgPx(10), inner - ux), ctlH)
+			}
+		y += rh
+		}
+	pg.contentH := y + pg.pos + CfgPx(6), pg.viewH := h, pg.lw := w, pg.lh := h
+	DllCall("SendMessage", "Ptr", pg.gui.Hwnd, "UInt", 0xB, "Ptr", 1, "Ptr", 0)
+	CfgPageScroll(pg, pg.pos)
+	DllCall("RedrawWindow", "Ptr", pg.gui.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x585)
+	}
+
+;A page scrolled to pos (pixels from its top, kept within its rows) and its scroll bar set to show where
+CfgPageScroll(pg, pos)
+	{
+	pos := Max(0, Min(Round(pos), pg.contentH - pg.viewH))
+	if (pos != pg.pos)
+		{
+		DllCall("ScrollWindow", "Ptr", pg.gui.Hwnd, "Int", 0, "Int", pg.pos - pos, "Ptr", 0, "Ptr", 0)
+		pg.pos := pos
+		DllCall("UpdateWindow", "Ptr", pg.gui.Hwnd)
+		}
+	;(SCROLLINFO: its range, a page's height, where it is)
+	si := Buffer(28, 0)
+	NumPut("UInt", 28, "UInt", 0x7, "Int", 0, "Int", Max(0, pg.contentH - 1), "UInt", pg.viewH, "Int", pos, si)
+	DllCall("SetScrollInfo", "Ptr", pg.gui.Hwnd, "Int", 1, "Ptr", si, "Int", 1)
+	}
+
+;The page whose window hwnd is, or that a control hwnd is on (else "")
+CfgPageOf(hwnd)
+	{
+	if (!CfgHwnd || !IsObject(CfgPages))
+		return ""
+	Loop 3
+		{
+		;(a page whose window is gone - the window closed while this thread waited - read as none: its Hwnd throws)
+		for name, pg in CfgPages
+			try
+				{
+				if (IsObject(pg.gui) && pg.gui.Hwnd = hwnd)
+					return pg
+				}
+		hwnd := DllCall("GetParent", "Ptr", hwnd, "Ptr")
+		if (!hwnd)
+			return ""
+		}
+	return ""
+	}
+
+;A page's scroll bar used (WM_VSCROLL): a row, a page, the thumb dragged, the top or the end
+CfgVScroll(wParam, lParam, msg, hwnd)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	pg := CfgPageOf(hwnd)
+	if (!IsObject(pg) || pg.gui.Hwnd != hwnd || lParam)
+		return
+	code := wParam & 0xFFFF, step := CfgPx(40), page := Max(step, pg.viewH - step)
+	if (code = 4 || code = 5)
+		{
+		;(the thumb: where it's dragged to - SIF_TRACKPOS, all 32 bits of it)
+		si := Buffer(28, 0), NumPut("UInt", 28, "UInt", 0x10, si)
+		DllCall("GetScrollInfo", "Ptr", hwnd, "Int", 1, "Ptr", si)
+		pos := NumGet(si, 24, "Int")
+		}
+	else
+		pos := code = 0 ? pg.pos - step : code = 1 ? pg.pos + step : code = 2 ? pg.pos - page : code = 3 ? pg.pos + page : code = 6 ? 0 : code = 7 ? pg.contentH : pg.pos
+	CfgPageScroll(pg, pos)
+	return 0
+	}
+
+;The wheel turned over a page (WM_MOUSEWHEEL): the page scrolled - three rows a notch - and not a list or number under
+;the mouse changed by it. A list dropped down scrolls itself
+CfgWheel(wParam, lParam, msg, hwnd)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	if (!CfgHwnd || CfgClassOf(hwnd) = "ComboLBox")
+		return
+	pg := CfgPageOf(hwnd)
+	if (!IsObject(pg))
+		return
+	d := (wParam >> 16) & 0xFFFF
+	d := d > 0x7FFF ? d - 0x10000 : d
+	CfgPageScroll(pg, pg.pos - d * CfgPx(40) * 3 // 120)
+	return 0
+	}
+
+;A window's class name
+CfgClassOf(hwnd)
+	{
+	buf := Buffer(128, 0)
+	DllCall("GetClassNameW", "Ptr", hwnd, "Ptr", buf, "Int", 64)
+	return StrGet(buf, "UTF-16")
+	}
+
+;A setting's switch, box or list got the keyboard's focus (Tab): its page scrolled to show it
+CfgSeen(ctl, *)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	pg := CfgPageOf(ctl.Hwnd)
+	if (!IsObject(pg))
+		return
+	x := 0, y := 0, w := 0, h := 0
+	ctl.GetPos(&x, &y, &w, &h)
+	if (y < CfgPx(6))
+		CfgPageScroll(pg, pg.pos + y - CfgPx(12))
+	else if (y + h > pg.viewH - CfgPx(6))
+		CfgPageScroll(pg, pg.pos + y + h - pg.viewH + CfgPx(12))
+	}
+
+;A page picked in the list of pages
+CfgTreePick(ctl, item)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	if (CfgHwnd && IsObject(CfgTreeIds) && CfgTreeIds.Has(item))
+		CfgPageShow(CfgTreeIds[item])
+	}
+
+;- or + pressed (WM_LBUTTONDOWN, or WM_LBUTTONDBLCLK - a quick second press): its number a step down or up at once, then
+;again every 60 ms while it's held, after the first 400 (CfgStepOn)
+CfgStepDown(wParam, lParam, msg, hwnd)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	global CfgStepHeld ; (v1 globals it sets)
+	if (!CfgHwnd || !IsObject(CfgSteps) || !CfgSteps.Has(hwnd + 0) || !CfgSteps[hwnd + 0].by)
+		return
+	CfgStep(CfgSteps[hwnd + 0])
+	CfgStepHeld := hwnd + 0
+	SetTimer(CfgStepOn, -400)
+	}
+
+;- or + still held down (the mouse's button, on it): a step more
+CfgStepOn()
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	global CfgStepHeld ; (v1 globals it sets)
+	if (!CfgHwnd || !IsObject(CfgSteps) || !CfgSteps.Has(CfgStepHeld) || !GetKeyState("LButton", "P"))
+		{
+		CfgStepHeld := ""
+		return
+		}
+	over := ""
+	try MouseGetPos(, , , &over, 2)
+	if (over = CfgStepHeld)
+		CfgStep(CfgSteps[CfgStepHeld])
+	SetTimer(CfgStepOn, -60)
+	}
+
+;Up or Down in a number's box (WM_KEYDOWN): the number a step up or down
+CfgStepKey(wParam, lParam, msg, hwnd)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	if ((wParam != 0x26 && wParam != 0x28) || !CfgHwnd || !IsObject(CfgSteps) || !CfgSteps.Has(hwnd + 0))
+		return
+	CfgStep(CfgSteps[hwnd + 0], wParam = 0x26 ? 1 : -1)
+	return 0
+	}
+
+;st.edit's number a step on - by (else st.by: -1 or 1) - within its setting's range; a box that isn't a number starts
+;from the setting's default
+CfgStep(st, by := "")
+	{
+	by := by != "" ? by : st.by
+	v := Trim(st.edit.Value)
+	v := IsInteger(v) ? v + by : st.s.def
+	st.edit.Value := Max(st.s.lo, Min(st.s.hi, v))
+	}
+
+;The help for what the mouse is over: a label (SS_NOTIFY) or a control in the window or on one of its pages
+CfgHover(wParam, lParam, msg, hwnd)
+	{
+	global CfgHelpShown ; (v1 globals it sets)
+	if (!CfgHwnd || !IsObject(CfgHelps))
+		return
+	;(GA_ROOT: the window it's in - the Settings window, for its pages' controls too)
+	if (DllCall("GetAncestor", "Ptr", hwnd, "UInt", 2, "Ptr") != CfgHwnd)
+		return
+	;(the note by the buttons: the whole of it - it may be cut short there)
+	cfgNote := Cfg["CfgNote"]
+	cfgT := (hwnd = cfgNote.Hwnd) ? cfgNote.Value : CfgHelps.Has(hwnd + 0) ? CfgHelps[hwnd + 0] : ""
+	if (cfgT = "" || cfgT == CfgHelpShown)
+		return
+	CfgHelpShown := cfgT
+	Cfg["CfgHelpText"].Value := cfgT
+	CfgHelpFit()
+	}
+
+;The help box's scroll bar shown only when its text doesn't fit it
+CfgHelpFit()
+	{
+	cfgBox := Cfg["CfgHelpText"]
+	w := 0, h := 0
+	cfgBox.GetPos(, , &w, &h)
+	DllCall("ShowScrollBar", "Ptr", cfgBox.Hwnd, "Int", 1, "Int", CfgTextH(cfgBox, w - SysGet(2) - CfgPx(6)) > h - CfgPx(4))
+	}
+
+;Help: the bot's README.txt in Notepad (as the dashboard's Help > Read me) - the note says why when it can't
+CfgReadMe(*)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	rmFile := A_ScriptDir "\README.txt"
+	if (!FileExist(rmFile))
+		Cfg["CfgNote"].Value := "No README.txt in the bot's AutoFarmer folder"
+	else if (V1Run("notepad.exe `"" rmFile "`""))
+		Cfg["CfgNote"].Value := "Notepad couldn't be started for README.txt"
+	}
+
+;The window's size and page kept for the next time it opens (dashboard.ini [settingswin]: its inside in window units -
+;not a maximised or minimised one's)
+CfgKeepSize()
+	{
+	if (!CfgHwnd || !WinExist("ahk_id " CfgHwnd))
+		return
+	if (V1Try(WinGetMinMax, "ahk_id " CfgHwnd) = 0)
+		{
+		w := 0, h := 0
+		try Cfg.GetClientPos(, , &w, &h)
+		if (w > 0 && h > 0)
+			{
+			V1Do(IniWrite, Round(w * 96 / A_ScreenDPI), A_ScriptDir "\dashboard.ini", "settingswin", "width")
+			V1Do(IniWrite, Round(h * 96 / A_ScreenDPI), A_ScriptDir "\dashboard.ini", "settingswin", "height")
+			}
+		}
+	if (CfgPageOn != "")
+		V1Do(IniWrite, CfgPageOn, A_ScriptDir "\dashboard.ini", "settingswin", "page")
+	}
+
+;The window gone (closed, or made again): its pages' windows and the list's icons let go of too
+CfgDestroy()
+	{
+	global CfgHwnd, CfgPages, CfgPageOn, CfgTreeIds, CfgSteps, CfgStepHeld ; (v1 globals it sets)
+	;(the window forgotten first: a wheel, scroll or timer thread that runs while its windows go finds none - not a
+	;page already gone, which would throw. The list's icons forgotten as they go: never let go of twice - the next
+	;image list made, a file dialog's or the load window's, may have their place by then)
+	cdPages := CfgPages, cdIl := IsObject(CfgParts) ? CfgParts.il : 0
+	if (IsObject(CfgParts))
+		CfgParts.il := 0
+	CfgHwnd := 0, CfgPages := "", CfgPageOn := "", CfgTreeIds := "", CfgSteps := "", CfgStepHeld := ""
+	if (IsObject(cdPages))
+		for name, pg in cdPages
+			if (IsObject(pg.gui))
+				try pg.gui.Destroy()
+	try Cfg.Destroy()
+	;(after the window: AutoHotkey doesn't let go of a TreeView's image list itself)
+	if (cdIl)
+		try IL_Destroy(cdIl)
+	}
+
+;---- The window's look: GIMP's dark theme, drawn ----
+
+;The window's title bar dark too (Windows 10 20H1 and newer: DWMWA_USE_IMMERSIVE_DARK_MODE 20; before it, 19)
+CfgDarkFrame(hwnd)
+	{
+	v := Buffer(4, 0), NumPut("Int", 1, v)
+	if (DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 20, "Ptr", v, "UInt", 4))
+		DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 19, "Ptr", v, "UInt", 4)
+	}
+
+;A window or control in one of Windows' dark themes - DarkMode_Explorer (dark scroll bars), DarkMode_CFD (a dark box's
+;or list's frame and arrow)
+CfgTheme(hwnd, name)
+	{
+	DllCall("uxtheme\SetWindowTheme", "Ptr", hwnd, "Str", name, "Ptr", 0)
+	}
+
+;How tall text (else ctl's own) is in ctl's font, wrapped at width pixels (DT_CALCRECT, DT_WORDBREAK, DT_NOPREFIX)
+CfgTextH(ctl, width, text := "")
+	{
+	text := text != "" ? text : ctl.Text
+	dc := DllCall("GetDC", "Ptr", ctl.Hwnd, "Ptr")
+	old := DllCall("SelectObject", "Ptr", dc, "Ptr", SendMessage(0x31, 0, 0, ctl), "Ptr")
+	rc := Buffer(16, 0), NumPut("Int", width, rc, 8)
+	DllCall("DrawTextW", "Ptr", dc, "WStr", text, "Int", -1, "Ptr", rc, "UInt", 0xC10)
+	DllCall("SelectObject", "Ptr", dc, "Ptr", old)
+	DllCall("ReleaseDC", "Ptr", ctl.Hwnd, "Ptr", dc)
+	return NumGet(rc, 12, "Int")
+	}
+
+;Where NMCUSTOMDRAW's parts are in a 64- or 32-bit AutoHotkey: its draw stage, DC, rectangle, item state - and its size
+;(a TreeView's NMTVCUSTOMDRAW has its text's colours right after it)
+CfgNm(&stage, &dc, &rc, &state, &size)
+	{
+	x64 := A_PtrSize = 8
+	stage := x64 ? 24 : 12, dc := x64 ? 32 : 16, rc := x64 ? 40 : 20, state := x64 ? 64 : 40, size := x64 ? 80 : 48
+	}
+
+;The list of pages' rows in GIMP's colours (NM_CUSTOMDRAW): light grey text, the page on show on a lighter grey across
+;the whole row
+CfgTreeDraw(ctl, lp)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	CfgNm(&nmStage, &nmDc, &nmRc, &nmState, &nmSize)
+	stage := NumGet(lp, nmStage, "UInt")
+	;(CDDS_PREPAINT: CDRF_NOTIFYITEMDRAW - each row asked for)
+	if (stage = 1)
+		return 0x20
+	;(CDDS_ITEMPREPAINT: clrText, clrTextBk - greys, the same as BGR; CDIS_SELECTED)
+	if (stage = 0x10001)
+		NumPut("UInt", 0xDCDCDC, "UInt", (NumGet(lp, nmState, "UInt") & 0x1) ? 0x373737 : 0x242424, lp, nmSize)
+	return 0
+	}
+
+;A check box drawn as a switch (NM_CUSTOMDRAW): on - a light track, its dark knob on the right; off - a dark track with
+;a rim, its knob on the left; a little lighter under the mouse; its rim light with the keyboard's focus
+CfgDrawSwitch(ctl, lp)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	CfgNm(&nmStage, &nmDc, &nmRc, &nmState, &nmSize)
+	if (NumGet(lp, nmStage, "UInt") != 1)
+		return 0
+	dc := NumGet(lp, nmDc, "Ptr"), st := NumGet(lp, nmState, "UInt")
+	l := NumGet(lp, nmRc, "Int"), t := NumGet(lp, nmRc + 4, "Int"), r := NumGet(lp, nmRc + 8, "Int"), b := NumGet(lp, nmRc + 12, "Int")
+	;(BM_GETCHECK; CDIS_HOT; CDIS_FOCUS, when Windows shows focus - WM_QUERYUISTATE's UISF_HIDEFOCUS not set)
+	on := SendMessage(0xF0, 0, 0, ctl) = 1
+	hot := st & 0x40, focus := (st & 0x10) && !(SendMessage(0x129, 0, 0, ctl) & 1)
+	tw := r - l, th := b - t
+	g := CfgCanvas(dc)
+	CfgFillRect(g, l, t, tw, th, 0xFF3C3C3C)
+	CfgRoundRect(g, l + 0.5, t + 0.5, tw - 1, th - 1, (th - 1) / 2, on ? (hot ? 0xFFEDEDED : 0xFFDCDCDC) : (hot ? 0xFF303030 : 0xFF262626), focus ? 0xFF8AB4F8 : on ? 0 : 0xFF6E6E6E)
+	kd := th - CfgPx(8)
+	CfgEllipse(g, on ? r - CfgPx(4) - kd : l + CfgPx(4), t + (th - kd) / 2, kd, kd, on ? 0xFF393939 : 0xFFA8A8A8)
+	DllCall("gdiplus\GdipDeleteGraphics", "Ptr", g)
+	;(CDRF_SKIPDEFAULT: nothing more drawn)
+	return 4
+	}
+
+;A button drawn dark, as GIMP's (NM_CUSTOMDRAW): its rounded face lighter under the mouse and darker held down, its rim
+;light with the keyboard's focus; its text in the middle, in its own font
+CfgDrawButton(ctl, lp)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	CfgNm(&nmStage, &nmDc, &nmRc, &nmState, &nmSize)
+	if (NumGet(lp, nmStage, "UInt") != 1)
+		return 0
+	dc := NumGet(lp, nmDc, "Ptr"), st := NumGet(lp, nmState, "UInt")
+	l := NumGet(lp, nmRc, "Int"), t := NumGet(lp, nmRc + 4, "Int"), r := NumGet(lp, nmRc + 8, "Int"), b := NumGet(lp, nmRc + 12, "Int")
+	;(CDIS_SELECTED: held down; CDIS_HOT; CDIS_FOCUS, when Windows shows focus)
+	down := st & 0x1, hot := st & 0x40, focus := (st & 0x10) && !(SendMessage(0x129, 0, 0, ctl) & 1)
+	g := CfgCanvas(dc)
+	CfgFillRect(g, l, t, r - l, b - t, 0xFF3C3C3C)
+	CfgRoundRect(g, l + 0.5, t + 0.5, r - l - 1, b - t - 1, CfgPx(4), down ? 0xFF1E1E1E : hot ? 0xFF353535 : 0xFF2A2A2A, focus ? 0xFF8AB4F8 : 0xFF1E1E1E)
+	DllCall("gdiplus\GdipDeleteGraphics", "Ptr", g)
+	;(DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX - a pixel lower held down)
+	rc := Buffer(16, 0), NumPut("Int", l, "Int", t + (down ? 1 : 0), "Int", r, "Int", b + (down ? 1 : 0), rc)
+	old := DllCall("SelectObject", "Ptr", dc, "Ptr", SendMessage(0x31, 0, 0, ctl), "Ptr")
+	DllCall("SetBkMode", "Ptr", dc, "Int", 1)
+	DllCall("SetTextColor", "Ptr", dc, "UInt", 0xDCDCDC)
+	DllCall("DrawTextW", "Ptr", dc, "WStr", ctl.Text, "Int", -1, "Ptr", rc, "UInt", 0x825)
+	DllCall("SelectObject", "Ptr", dc, "Ptr", old)
+	return 4
+	}
+
+;GDI+ started for the window's drawing - once (PicScale.ahk's PicRead starts its own)
+CfgGdip()
+	{
+	static token := 0
+	if (!token)
+		{
+		DllCall("LoadLibrary", "Str", "gdiplus", "Ptr")
+		si := Buffer(A_PtrSize = 8 ? 24 : 16, 0), NumPut("UInt", 1, si, 0)
+		DllCall("gdiplus\GdiplusStartup", "Ptr*", &token, "Ptr", si, "Ptr", 0)
+		}
+	return token
+	}
+
+;A GDI+ canvas on dc, its edges smoothed - GdipDeleteGraphics when done
+CfgCanvas(dc)
+	{
+	CfgGdip()
+	g := 0
+	DllCall("gdiplus\GdipCreateFromHDC", "Ptr", dc, "Ptr*", &g)
+	DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", g, "Int", 4)
+	return g
+	}
+
+;A rectangle filled with argb (0xAARRGGBB)
+CfgFillRect(g, x, y, w, h, argb)
+	{
+	br := 0
+	DllCall("gdiplus\GdipCreateSolidFill", "UInt", argb, "Ptr*", &br)
+	DllCall("gdiplus\GdipFillRectangle", "Ptr", g, "Ptr", br, "Float", x, "Float", y, "Float", w, "Float", h)
+	DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+	}
+
+;An ellipse filled with argb
+CfgEllipse(g, x, y, w, h, argb)
+	{
+	br := 0
+	DllCall("gdiplus\GdipCreateSolidFill", "UInt", argb, "Ptr*", &br)
+	DllCall("gdiplus\GdipFillEllipse", "Ptr", g, "Ptr", br, "Float", x, "Float", y, "Float", w, "Float", h)
+	DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+	}
+
+;A rectangle with corners rounded by rad, filled with fill and its rim drawn in edge (either 0: not)
+CfgRoundRect(g, x, y, w, h, rad, fill, edge)
+	{
+	p := 0, d := Max(1, rad * 2)
+	DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &p)
+	DllCall("gdiplus\GdipAddPathArc", "Ptr", p, "Float", x, "Float", y, "Float", d, "Float", d, "Float", 180, "Float", 90)
+	DllCall("gdiplus\GdipAddPathArc", "Ptr", p, "Float", x + w - d, "Float", y, "Float", d, "Float", d, "Float", 270, "Float", 90)
+	DllCall("gdiplus\GdipAddPathArc", "Ptr", p, "Float", x + w - d, "Float", y + h - d, "Float", d, "Float", d, "Float", 0, "Float", 90)
+	DllCall("gdiplus\GdipAddPathArc", "Ptr", p, "Float", x, "Float", y + h - d, "Float", d, "Float", d, "Float", 90, "Float", 90)
+	DllCall("gdiplus\GdipClosePathFigure", "Ptr", p)
+	if (fill)
+		{
+		br := 0
+		DllCall("gdiplus\GdipCreateSolidFill", "UInt", fill, "Ptr*", &br)
+		DllCall("gdiplus\GdipFillPath", "Ptr", g, "Ptr", br, "Ptr", p)
+		DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+		}
+	if (edge)
+		{
+		;(1 pixel wide: UnitPixel)
+		pen := 0
+		DllCall("gdiplus\GdipCreatePen1", "UInt", edge, "Float", 1, "Int", 2, "Ptr*", &pen)
+		DllCall("gdiplus\GdipDrawPath", "Ptr", g, "Ptr", pen, "Ptr", p)
+		DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+		}
+	DllCall("gdiplus\GdipDeletePath", "Ptr", p)
+	}
+
+;A glyph of Windows' Segoe MDL2 Assets font (code: its character) as a px x px icon, light grey on clear - for the
+;list of pages. 0 when it can't be made (the font missing: no icon)
+CfgGlyphIcon(code, px)
+	{
+	if (!code || !CfgGdip())
+		return 0
+	bmp := 0, g := 0, fam := 0, font := 0, br := 0, fmt := 0, hi := 0
+	;(32 bpp with alpha: PixelFormat32bppARGB)
+	DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", px, "Int", px, "Int", 0, "Int", 0x26200A, "Ptr", 0, "Ptr*", &bmp)
+	if (!bmp)
+		return 0
+	DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", bmp, "Ptr*", &g)
+	;(TextRenderingHintAntiAlias: grey smoothing, right on a clear background - ClearType isn't)
+	DllCall("gdiplus\GdipSetTextRenderingHint", "Ptr", g, "Int", 4)
+	if (!DllCall("gdiplus\GdipCreateFontFamilyFromName", "WStr", "Segoe MDL2 Assets", "Ptr", 0, "Ptr*", &fam) && fam)
+		{
+		;(its size in pixels - UnitPixel -, centred both ways)
+		DllCall("gdiplus\GdipCreateFont", "Ptr", fam, "Float", px * 0.85, "Int", 0, "Int", 2, "Ptr*", &font)
+		DllCall("gdiplus\GdipCreateSolidFill", "UInt", 0xFFDCDCDC, "Ptr*", &br)
+		DllCall("gdiplus\GdipCreateStringFormat", "Int", 0, "Int", 0, "Ptr*", &fmt)
+		DllCall("gdiplus\GdipSetStringFormatAlign", "Ptr", fmt, "Int", 1)
+		DllCall("gdiplus\GdipSetStringFormatLineAlign", "Ptr", fmt, "Int", 1)
+		rc := Buffer(16, 0), NumPut("Float", 0, "Float", 0, "Float", px, "Float", px, rc)
+		DllCall("gdiplus\GdipDrawString", "Ptr", g, "WStr", Chr(code), "Int", -1, "Ptr", font, "Ptr", rc, "Ptr", fmt, "Ptr", br)
+		DllCall("gdiplus\GdipDeleteStringFormat", "Ptr", fmt)
+		DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
+		DllCall("gdiplus\GdipDeleteFont", "Ptr", font)
+		DllCall("gdiplus\GdipDeleteFontFamily", "Ptr", fam)
+		}
+	DllCall("gdiplus\GdipDeleteGraphics", "Ptr", g)
+	DllCall("gdiplus\GdipCreateHICONFromBitmap", "Ptr", bmp, "Ptr*", &hi)
+	DllCall("gdiplus\GdipDisposeImage", "Ptr", bmp)
+	return hi
+	}
+
+;The window's size changed - its edge or corner dragged, maximised, snapped: everything placed again for it, a moment
+;after the last change (CfgLayoutDue)
 CfgGuiSize(guiObj, minMax, w, h)
 	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
 	if (minMax != -1)
-		SetTimer(CfgResizeDone, -400)
+		SetTimer(CfgLayoutDue, -15)
 	}
 
-;The size you gave the window kept (dashboard.ini [settingswin] w, h: its inside at 100% display scaling - each time
-;it opens, CfgShow) and the window made again at that size: the settings in as many rows and columns as fit it, the
-;changes not saved yet still there (CfgRemake). Nothing while the mouse still holds the edge, or when it's the size it
-;was made at (its own Show, a move)
-CfgResizeDone()
+;The window laid out for its size now (CfgLayout)
+CfgLayoutDue()
 	{
 	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
 	if (!CfgHwnd || !WinExist("ahk_id " CfgHwnd))
 		return
-	if (CfgMadeW = "" || GetKeyState("LButton", "P"))
-		{
-		SetTimer(CfgResizeDone, -300)
-		return
-		}
+	w := 0, h := 0
 	try Cfg.GetClientPos(, , &w, &h)
-	catch
-		return
-	if (Abs(w - CfgMadeW) < 8 && Abs(h - CfgMadeH) < 8)
-		return
-	V1Do(IniWrite, w, A_ScriptDir "\dashboard.ini", "settingswin", "w")
-	V1Do(IniWrite, h, A_ScriptDir "\dashboard.ini", "settingswin", "h")
-	CfgRemake(CfgUnsaved())
+	if (w > 0 && h > 0)
+		CfgLayout(w, h)
 	}
 
 ;The changes in the window not saved yet: {key: the value it shows}
@@ -569,129 +1197,45 @@ CfgUnsaved()
 	return out
 	}
 
-;The window made again where it is (CfgShow: in the view and at the size set now), on the tab it was on, with pending -
+;The window made again where it is (CfgShow: in the view set now, at its size), on the page it was on, with pending -
 ;the changes not saved yet (CfgUnsaved) - shown, still to be saved (CfgPending)
 CfgRemake(pending)
 	{
-	global CfgPending, CfgReopenX, CfgReopenY, CfgReopenTab, CfgHwnd ; (v1 globals it sets)
-	tabName := ""
-	if (IsObject(CfgTabCtl))
-		try tabName := CfgTabCtl.Text
+	global CfgPending, CfgReopenX, CfgReopenY, CfgReopenTab ; (v1 globals it sets)
 	;(v1: WinGetPos of a window not found gave blanks - CfgShow then took no place from them; v2 throws, and unsets
 	;the output variables first - the blanks are set in the catch)
 	try WinGetPos(&CfgReopenX, &CfgReopenY, , , "ahk_id " CfgHwnd)
 	catch
 		CfgReopenX := "", CfgReopenY := ""
-	CfgPending := pending, CfgReopenTab := tabName
-	try Cfg.Destroy()
-	CfgHwnd := 0
+	CfgPending := pending, CfgReopenTab := CfgPageOn
+	CfgKeepSize()
+	CfgDestroy()
 	CfgShow()
 	if (pending.Count)
-		Cfg["CfgNote"].Value := pending.Count " change(s) not saved yet - Save to use them"
-	}
-
-;Where each of CfgList's settings and headings goes in the window: {items: [{s: the setting, x, y, tab}], cols: the
-;most columns, bottom: the lowest y used, tabs: their names}. Down in columns from the top, a new one at "|" and
-;wherever the next wouldn't end above maxY (a heading goes with its first setting). tabbed: each heading starts a
-;tab of its own (named after it; the heading itself not shown), the settings under the tabs' buttons (from top - one
-;row of them: 44), "|" left out; a heading's settings that need more than maxCols columns (0: any) go on in a tab of
-;their own, its name and a number - "Health (2)"
-CfgPlace(maxY, tabbed, top := "", maxCols := 0)
-	{
-	top := top != "" ? top : tabbed ? 44 : 12
-	plan := V1Obj({items: [], cols: 1, bottom: top, tabs: []})
-	x := 12, y := top, col := 1, tabName := "Settings", tabPart := 1
-	for each, s in CfgViewList()
-		{
-		if (s.key = "|")
-			{
-			if (!tabbed && y > top)
-				x += 432, y := top, col += 1
-			continue
-			}
-		if (s.key = "-" && tabbed)
-			{
-			name := s.label
-			name := StrLower(name)
-			tabName := Format("{:U}", SubStr(name, 1, 1)) SubStr(name, 2), tabPart := 1
-			plan.tabs.Push(tabName), x := 12, y := top, col := 1
-			continue
-			}
-		if (y > top && y + (s.key = "-" ? 8 + 26 + 28 : 28) > maxY)
-			{
-			if (tabbed && maxCols && col >= maxCols)
-				{
-				tabPart += 1
-				plan.tabs.Push(tabName " (" tabPart ")"), x := 12, y := top, col := 1
-				}
-			else
-				x += 432, y := top, col += 1
-			}
-		;(a gap above a heading that isn't the first)
-		if (s.key = "-" && y > top)
-			y += 8
-		plan.items.Push(V1Obj({s: s, x: x, y: y, tab: plan.tabs.Length}))
-		y += (s.key = "-") ? 26 : 28
-		plan.bottom := Max(plan.bottom, y), plan.cols := Max(plan.cols, col)
-		}
-	return plan
-	}
-
-;Where the settings start under the tabs' buttons (the window's units): the same Tab3 made in a window never shown, at
-;width w with those names, its buttons' rows measured - they wrap when the names don't fit one row. 44 for one row
-CfgTabsTop(w, names)
-	{
-	global CfgMGui ; (v1 globals it sets)
-	;(v1's GUI CfgM - CfgMGui here: a v2 variable cfgM would be CfgWrite's match too, names being case-insensitive)
-	CfgMGui := Gui()
-	CfgMGui.SetFont("s9 w600", "Segoe UI")
-	ctTab := CfgMGui.Add("Tab3", "x6 y8 w" w " h200 +Buttons -Theme", StrSplit(names, "|")).Hwnd
-	;(TCM_GETITEMCOUNT, then each button's rect - TCM_GETITEMRECT - in the control's own pixels)
-	ctN := DllCall("SendMessage", "Ptr", ctTab, "UInt", 0x1304, "Ptr", 0, "Ptr", 0, "Ptr"), ctBottom := 0
-	ctRect := Buffer(16, 0)
-	Loop ctN
-		if (DllCall("SendMessage", "Ptr", ctTab, "UInt", 0x130A, "Ptr", A_Index - 1, "Ptr", ctRect.Ptr, "Ptr"))
-			ctBottom := Max(ctBottom, NumGet(ctRect, 12, "Int"))
-	CfgMGui.Destroy()
-	;(v1: Gui, Cfg:Default after - v2 names the Gui each call works on)
-	;(pixels to the window's units - 96 a inch, as Gui positions are given)
-	return Max(44, 8 + Ceil(ctBottom * 96 / A_ScreenDPI) + 8)
-	}
-
-;The help for what the mouse is over: a label (SS_NOTIFY) or a control in the window
-CfgHover(wParam, lParam, msg, hwnd)
-	{
-	global CfgHelpShown ; (v1 globals it sets)
-	;(v1: A_Gui != "Cfg" - the message wasn't for the Settings window or one of its controls)
-	cfgG := GuiFromHwnd(hwnd, true)
-	if (!cfgG || cfgG.Hwnd != CfgHwnd || !IsObject(CfgHelps))
-		return
-	cfgT := CfgHelps.Has(hwnd + 0) ? CfgHelps[hwnd + 0] : ""
-	if (cfgT = "" || cfgT == CfgHelpShown)
-		return
-	CfgHelpShown := cfgT
-	Cfg["CfgHelpText"].Value := cfgT
+		Cfg["CfgNote"].Value := pending.Count " change(s) not saved yet - OK saves them"
 	}
 
 ;Writes the settings changed in the window to PlayerStats.txt and reads them all again (used from now on) - CfgApply.
-;A number outside its range is brought into it; one that isn't a number is left as it was
+;A number outside its range is brought into it; one that isn't a number is left as it was. 1: saved (or nothing to
+;save), as shown; 2: saved, but a number was put right - the note says which; 0: PlayerStats.txt couldn't be written
 CfgSaveNow()
 	{
 	cfgPairs := CfgCollect(&cfgFixed)
 	if (!cfgPairs.Count)
 		{
 		Cfg["CfgNote"].Value := "Nothing changed" (cfgFixed = "" ? "" : " - " cfgFixed)
-		return
+		return cfgFixed = "" ? 1 : 2
 		}
 	if (!CfgApply(cfgPairs, "Settings", cfgFixed))
 		{
 		Cfg["CfgNote"].Value := "Couldn't write PlayerStats.txt - nothing was saved"
-		return
+		return 0
 		}
 	;(each as the window shows it now - one CfgApply didn't need to write too: the tray menu had set it meanwhile)
 	for cfgK, cfgV in cfgPairs
 		CfgShownVals[cfgK] := cfgV
 	Cfg["CfgNote"].Value := "Saved " cfgPairs.Count " change" (cfgPairs.Count = 1 ? "" : "s") " - used from now on" (cfgFixed = "" ? "" : " (" cfgFixed ")")
+	return cfgFixed = "" ? 1 : 2
 	}
 
 ;The Settings window's settings not as it showed them (CfgShownVals): {key: value} - a checkbox's 0 / 1, a list's
@@ -720,7 +1264,8 @@ CfgCollect(&fixed)
 				{
 				ccV := Max(ccS.lo, Min(ccS.hi, ccV))
 				;(not the network PIN, nor the party secret: fixed goes into debug.log, whose end goes into a bug report -
-				;its box shows it)
+				;its box shows it. Their boxes take no more digits than the top of the range has, so only one already
+				;outside it in PlayerStats.txt gets here)
 				if (ccS.key != "partysecret")
 					if (ccS.key != "netpin")
 						fixed .= ", " ccS.key " (" ccS.lo " to " ccS.hi ": " ccV ")"
@@ -848,7 +1393,7 @@ CfgFillDefaults()
 		else
 			GuiCtrlFromHwnd(cfgC).Value := cfgS.def
 		}
-	Cfg["CfgNote"].Value := "Defaults filled in - Save to use them"
+	Cfg["CfgNote"].Value := "Defaults filled in - OK saves them"
 	}
 
 ;Sets key:value lines in PlayerStats.txt - in their own lines (every one, if a key is in more than one), their
@@ -1526,7 +2071,7 @@ CfgOpenFile()
 	return
 
 ;Simple / all settings (dashboard.ini [view] settings): the window made again in the other view, where it was - changes
-;not saved yet kept (CfgPending), still to be saved
+;not saved yet kept (CfgPending), still to be saved; to the simple view with changes to settings it hides: saved first
 CfgViewToggle:
 CfgViewToggle()
 	return
@@ -1544,7 +2089,9 @@ CfgSave(A_GuiEvent:="", A_GuiControl:="", Info:="", *) { ; V1toV2: Lbl->Func
 	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
 	;(not halfway through while the bot writes PlayerStats.txt itself: StatsSet is Critical too)
 	Critical()
-	CfgSaveNow()
+	;(OK: saved as shown - the window closes; else it stays open, its note saying what was put right or why not)
+	if (CfgSaveNow() = 1)
+		CfgGuiEscape()
 	return
 }
 ;##############################################
@@ -1564,31 +2111,49 @@ CfgViewToggle(A_GuiEvent:="", A_GuiControl:="", Info:="", *) { ; V1toV2: Lbl->Fu
 	global
 	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
 	local v1Own := V1Thread()  ; (v1: a button's thread had its own ErrorLevel - V1Do's IniWrite, CfgShow set it)
+	local vtSaid := ""
 	CfgVPending := CfgUnsaved()
-	;(to the simple view with changes to settings it doesn't show: saved or undone first - they'd be lost)
+	;(to the simple view with changes to settings it doesn't show: they'd be lost)
 	CfgVHid := 0
 	if (!CfgSimple)
 		for CfgVKey in CfgVPending
 			CfgVHid += CfgSimpleKeys().HasKey(CfgVKey) ? 0 : 1
 	if (CfgVHid)
 		{
-		Cfg["CfgNote"].Value := "Save first - " CfgVHid " change(s) to settings the simple view doesn't show"
-		return
+		;(saved first, all of them, as OK saves them - OK closes the window, so the switch can't wait for it. Not saved
+		;as shown - a number put right, PlayerStats.txt not written: not switched, the note says why, its switch back
+		;as it was)
+		;(not halfway through while the bot writes PlayerStats.txt itself: StatsSet is Critical too)
+		Critical()
+		if (CfgSaveNow() != 1)
+			{
+			try CfgParts.all.Value := CfgSimple ? 0 : 1
+			return
+			}
+		Critical("Off")
+		vtSaid := Cfg["CfgNote"].Value
+		CfgVPending := CfgUnsaved()
 		}
 	V1Do(IniWrite, CfgSimple ? 0 : 1, A_ScriptDir "\dashboard.ini", "view", "settings")
 	CfgRemake(CfgVPending)
+	;(what was saved, in the window made again - "Saved 2 changes - used from now on")
+	if (vtSaid != "" && !CfgVPending.Count)
+		Cfg["CfgNote"].Value := vtSaid
 	return
 }
 ;##############################################
 CfgGuiClose(A_GuiEvent:="", A_GuiControl:="", Info:="", *) { ; V1toV2: Lbl->Func
-global
-CfgGuiEscape()
+	global
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	CfgGuiEscape()
 }
 ;##############################################
 CfgGuiEscape(*) { ; V1toV2: Lbl->Func
 	global
-	Try Cfg.Destroy()
-	CfgHwnd := 0, CfgTabCtl := ""
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	;(its size and page kept for the next time it opens)
+	CfgKeepSize()
+	CfgDestroy()
 	return
 }
 
@@ -1603,5 +2168,6 @@ SettingsBlank()
 	global MouseLockWhy := "", MouseLockReady := "", MouseLockOnAt := "", MouseLockTicking := "", MouseLockOwnAt := "", MouseLockOwnTtl := ""
 	global MouseLockRenewAt := "", PlanHit := "", BoostMemOk := "", BossChoosen := "", hit4 := "", hit3 := "", hit2 := "", hit1 := "", SbFound := ""
 	global GbFound := "", blade3 := "", blade4 := "", sharpen := "", trap3 := "", feint := "", potent := "", bubble := "", hitschool := "", aura := ""
-	global tower := "", reshuffle := "", CfgTabCtl := "", CfgReopenTab := "", CfgMadeW := "", CfgMadeH := ""
+	global tower := "", reshuffle := "", CfgReopenTab := "", CfgTree := "", CfgTreeIds := "", CfgPages := "", CfgPageOn := ""
+	global CfgParts := "", CfgSteps := "", CfgStepHeld := ""
 	}
