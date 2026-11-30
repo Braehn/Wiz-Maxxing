@@ -215,12 +215,14 @@ CfgList()
 		, help: "Out of battle, with no boss ahead, each in-game deck in an Equipment Set (the Cards tab's From game links them) is fought in the battle simulator against the enemy groups you've fought most in this zone (the battles recorded), each with the settings the bot would play it with (its deck profile's over yours; a deck with no profile: yours and those its cards call for; a group with a boss as a boss fight). Of your decks for the same use as the one the bot picked (collect, farming, dungeon, anything else - never a boss deck), the one that wins clearly more often (5 points, or as often in a round fewer) is put on instead - debug.log says so ('Deck: <name> - the simulator's pick for <zone>'s enemies: 92% won...'). Not the deck pinned on the Cards tab or a dungeon run's. A zone with no battle recorded yet: as now. Off: decks are picked as before."}))
 	list.Push(V1Obj({key: "battlerec", label: "Record every battle (to learn from)", kind: "check", def: 1
 		, help: "Every battle - yours too - is written down from the game's own log and memory (read only): the enemies, each round's hand, what was played, on whom and why, the damage, the result, your deck. Kept in learned\battles\ (about 5 MB a day of play; old months zipped), never sent anywhere. Off: nothing is recorded."}))
-	list.Push(V1Obj({key: "-", label: "NEW SPELLS AND SPELL QUESTS (NOT BUILT YET)", page: "New spells", sub: "New spells and spell quests - not built yet", icon: 0xE945}))
+	list.Push(V1Obj({key: "-", label: "NEW SPELLS AND SPELL QUESTS (NOT BUILT YET)", page: "New spells", sub: "Putting new spells in a deck - not built yet", icon: 0xE945}))
 	list.Push(V1Obj({key: "deckadd", label: "Put new spells in the deck (not built yet)", kind: "check", def: 0
 		, help: "New, NOT BUILT YET - leave it off. What's built either way (with navmem on and the vision helper running): out of battle, about every 10 minutes, the spells your wizard knows are read from the game's memory (read only) and kept in learned\spellbook_<wizard>.txt; a spell that wasn't there is written in debug.log once ('Spells: new spell Thunder Snake (Storm, 1 pip, Damage)') - the first look at a wizard only writes its file. On: a new spell is also announced - a tray tip and the Discord alert, to add it to a deck yourself - and kept for when the bot can put it in a deck itself (stronger hits, heals, blades and shields of your school, within the deck's limits: vision\spellplan.py); that needs the deck page's windows, not seen in the game yet. Treasure and item cards would never be touched."}))
-	list.Push(V1Obj({key: "trainspells", label: "Spend training points at the trainers (not built yet)", kind: "check", def: 0
+	;(trainspells and spellquests: out of the window for now - hidden: 1, the user asked 2026-11-30 - till they're built;
+	;still read from PlayerStats.txt as ever. Take the hidden: 1 away to show them again)
+	list.Push(V1Obj({key: "trainspells", label: "Spend training points at the trainers (not built yet)", kind: "check", def: 0, hidden: 1
 		, help: "New, NOT BUILT YET - leave it off: on, debug.log says once that it isn't built, nothing else happens. What it's for: the training points spent at the trainers, by a set plan per school (trainplans.txt - a draft, every spell name in it still to be checked in the game; your own copy in learned\trainplans.txt wins): the trainer walked to, the planned spell learned. It needs the training points and the trainer's window read from the game first. python vision\spellplan.py --school <yours> --live says what the plan would train next. Gold only: training points are never bought (that takes Crowns)."}))
-	list.Push(V1Obj({key: "spellquests", label: "Take and do spell quests (not built yet)", kind: "check", def: 0
+	list.Push(V1Obj({key: "spellquests", label: "Take and do spell quests (not built yet)", kind: "check", def: 0, hidden: 1
 		, help: "New, NOT BUILT YET - leave it off: on, debug.log says once that it isn't built, nothing else happens. What it's for: a spell quest made the tracked quest in the quest book as soon as one is open - the walker then does it as any other - and the main quest tracked again once it's done. It needs to know what marks a spell quest (the helper's /quests lists every quest with all its properties) and the quest book's windows first. The walker already does the tracked quest; NPCs with a '!' (a quest on offer) aren't talked to."}))
 	list.Push(V1Obj({key: "-", label: "NETWORK (THE DASHBOARD'S NETWORK TAB)", page: "Network", sub: "The dashboard's Network tab", icon: 0xE968}))
 	list.Push(V1Obj({key: "neton", label: "Show this bot to the others on your home network", kind: "check", def: 0
@@ -301,18 +303,16 @@ CfgSimpleKeys()
 	return keys
 	}
 
-;CfgList as the view shows it: all of it, or (simple) only CfgSimpleKeys' settings, the headings that have some under
-;them, no "|" column breaks (the window's height decides)
+;CfgList as the view shows it: all of it, or (simple) only CfgSimpleKeys' settings - never one hidden for now (hidden:
+;1) -, the headings that have some under them, no "|" column breaks
 CfgViewList()
 	{
-	if (!CfgSimple)
-		return CfgList()
-	keys := CfgSimpleKeys(), out := [], head := ""
+	keys := CfgSimple ? CfgSimpleKeys() : "", out := [], head := ""
 	for each, s in CfgList()
 		{
 		if (s.key = "-")
 			head := s
-		else if (s.key != "|" && keys.Has(s.key))
+		else if (s.key != "|" && !s.hidden && (!CfgSimple || keys.Has(s.key)))
 			{
 			if (IsObject(head))
 				out.Push(head), head := ""

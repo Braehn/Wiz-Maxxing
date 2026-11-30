@@ -242,14 +242,13 @@ def cfg_list(funcs):
 
 
 def view_list(entries, simple, simple_keys):
-    """a port of CfgViewList: all of CfgList, or (simple) the simple keys' settings and the headings that have some"""
-    if not simple:
-        return list(entries)
+    """a port of CfgViewList: all of CfgList, or (simple) the simple keys' settings - never one hidden for now
+    (hidden: 1) - and the headings that have some"""
     out, head = [], None
     for s in entries:
         if s['key'] == '-':
             head = s
-        elif s['key'] != '|' and s['key'] in simple_keys:
+        elif s['key'] != '|' and not s.get('hidden') and (not simple or s['key'] in simple_keys):
             if head is not None:
                 out.append(head)
                 head = None
@@ -410,6 +409,18 @@ class SettingsLook(Source):
             for h, rows in pages(view_list(self.entries, simple, self.simple_keys)):
                 self.assertTrue(rows, '%s: an empty page (simple view: %s)' % (h['page'], simple))
         self.assertEqual(self.entries[0]['key'], '-', 'CfgList starts with a setting before any page')
+
+    def test_hidden_for_now(self):
+        """trainspells and spellquests (not built yet) out of the window for now (the user asked, 2026-11-30): still
+        in CfgList - their defaults, PlayerStats.txt, Training.ahk -, in neither view; the New spells page keeps deckadd"""
+        hidden = sorted(e['key'] for e in self.entries if e.get('hidden'))
+        self.assertEqual(hidden, ['spellquests', 'trainspells'])
+        self.assertRegex(self.funcs['CfgViewList'], r'else if \(s\.key != "\|" && !s\.hidden && \(!CfgSimple \|\| keys\.Has\(s\.key\)\)\)')
+        for simple in (False, True):
+            shown = {s['key'] for s in view_list(self.entries, simple, self.simple_keys)}
+            self.assertFalse(shown & set(hidden), 'simple view: %s' % simple)
+        rows = dict((h['page'], [r['s']['key'] for r in rs]) for h, rs in pages(view_list(self.entries, False, self.simple_keys)))
+        self.assertEqual(rows['New spells'], ['deckadd'])
 
     def test_pages_from_the_headings(self):
         self.has(self.show,
