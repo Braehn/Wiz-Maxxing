@@ -96,7 +96,9 @@ class YieldsToYou(unittest.TestCase):
 
     def test_nav_turn(self):
         nt = code(func(W, "NavTurn"))
-        loop = nt[nt.find("Loop\n"):nt.find('Send("{Blind}{" key " up}")')]
+        # (its key let go through MoveKey - MouseSteer.ahk)
+        loop = nt[nt.find("Loop\n"):nt.find('MoveKey(key, 0)')]
+        self.assertGreater(nt.find('MoveKey(key, 0)'), nt.find("Loop\n"))
         self.assertIn("if (WalkYouHeld() || WalkYouSince(downAt))", loop)
         self.assertIn('ReleaseKeys(), ending := "you"', loop)
         # (before the reading - a turn of yours never judged)

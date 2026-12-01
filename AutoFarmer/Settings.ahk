@@ -71,7 +71,7 @@ CfgList()
 	list.Push(V1Obj({key: "handsoff", label: "Wait for me: seconds after you stop", kind: "num", lo: 0, hi: 3600, def: 3
 		, help: "How long after your last key press, click or mouse move the bot carries on. 0 = it never waits for you."}))
 	list.Push(V1Obj({key: "mouselock", label: "Lock my mouse while the bot uses it", kind: "check", def: 1
-		, help: "While the bot has the mouse - a battle round, a click, a mouse turn while walking, a potion, login or quick sell click - your mouse can't move the pointer, and over Wizard101 its buttons and wheel do nothing (what you do with it then doesn't count as you playing). The keyboard always stays free: {key:bot} stops the bot and frees the mouse, and with Wait for me on any key leaves the round to you. Freed at once when Wizard101 isn't the window in front (Alt+Tab), and if nothing's renewed it for 15 s. Off: your mouse always works - moving it makes the bot wait for you, as Wait for me says."}))
+		, help: "While the bot has the mouse - a battle round, a click, a mouse turn while walking (the whole walk with Walk with the mouse only), a potion, login or quick sell click - your mouse can't move the pointer, and over Wizard101 its buttons and wheel do nothing (what you do with it then doesn't count as you playing). The keyboard always stays free: {key:bot} stops the bot and frees the mouse, and with Wait for me on any key leaves the round to you. Freed at once when Wizard101 isn't the window in front (Alt+Tab), and if nothing's renewed it for 15 s. Off: your mouse always works - moving it makes the bot wait for you, as Wait for me says."}))
 	list.Push(V1Obj({key: "gamefront", label: "Bring Wizard101 to the front when needed", kind: "check", def: 0
 		, help: "When the quest arrow shows (walking) or a battle round is up and Wizard101 isn't the window in front, the bot brings it to the front - walking, only once you've left the keyboard and mouse alone 3 s. Off: click into it yourself. Also the dashboard's Bot menu: Bring Wizard101 to the front."}))
 	list.Push(V1Obj({key: "gamehigh", label: "Run Wizard101 at High priority", kind: "check", def: 1
@@ -137,6 +137,8 @@ CfgList()
 		, help: "The key you set in Cheat Engine for normal speed (1)."}))
 	list.Push(V1Obj({key: "mousesteer", label: "Turn with the mouse while walking", kind: "check", def: 1
 		, help: "Walking, the wizard is turned with the mouse (the right button held, the mouse slid) - at once, so it doesn't stop at corners - when you've left the keyboard and mouse alone 3 s, out of battle, by the game's memory, no window open over the game. The mouse goes back where it was. Turns on the spot stay A/D. Off: A/D only, as before."}))
+	list.Push(V1Obj({key: "walkmouse", label: "Walk with the mouse only (no movement keys)", kind: "check", def: 0
+		, help: "Every walk of the bot's - quests, the potion seller and its recorded ways, dungeon runs (recorded ones too), the party, the mob loop, the afk step - is made with the mouse alone: W, A, S, D, Q, E and the arrow keys are never pressed. Both buttons held in the middle of the scene walk the wizard forward; a turn is the mouse slid with the right button held (as far as A/D would have turned him - standing, the camera turns and a short press of both turns him to it); a back-up is a turn round, a walk and a turn back. Your mouse is held by the bot the whole walk (Lock my mouse applies) and Wizard101 has to be the window in front; nothing's pressed while a window is open over the middle of the game. The buttons are let go at a loading screen and pressed again after it, and at once when the bot stops, walking goes off, a battle starts or you take over. X, Space, Page Up / Down, Home, End and Ctrl+O stay keys. Off: the movement keys, as before."}))
 	list.Push(V1Obj({key: "mobavoid", label: "Keep away from mobs (not the quest's)", kind: "check", def: 1
 		, help: "Walking (quests, the potion seller): the route goes round the zone's mobs - read from the game's memory, read-only - so no battle starts on the way. Not the mobs the quest is about (named in its goal, or standing at it), and not while collecting. With no way round, it waits for the mob to move off (25 s at most). The dashboard's Map shows them: red dots."}))
 	list.Push(V1Obj({key: "mobshape", label: "...what they see", kind: "pick", def: 2, picks: ["A circle all round", "A semi-circle in front", "A cone in front"]
@@ -305,7 +307,7 @@ CfgSimpleKeys()
 	if (!IsObject(keys))
 		{
 		keys := V1Obj()
-		for each, k in ["handsoffon", "mouselock", "gamefront", "gamehigh", "traybot", "traygame", "healat", "potionat", "potionwalk", "fleeon", "quicksell", "enemyspells", "defendat", "battlesonly", "mobavoid", "mousesteer", "speedhack"
+		for each, k in ["handsoffon", "mouselock", "gamefront", "gamehigh", "traybot", "traygame", "healat", "potionat", "potionwalk", "fleeon", "quicksell", "enemyspells", "defendat", "battlesonly", "mobavoid", "mousesteer", "walkmouse", "speedhack"
 			, "cardlogic", "healthocr", "drawenchant", "alertson", "partyrole", "partybattle", "carrymain", "overlay"
 			, "alertsetup", "partysetup", "loginsetup"]
 			keys[k] := 1
@@ -1895,20 +1897,27 @@ MouseLockKeys(on)
 	made := 1
 	}
 
-;The bot's right button pressed as a raw mouse_event (MouseSteer.ahk MouseSteerButton - its own press didn't reach the
-;game): the lock's right-button hotkey off while it's down (free 1 - it would take that press for yours and swallow it),
-;on again once it's up (0). Only while the lock swallows clicks; the rest of the lock - your moves held, the other
-;buttons and the wheel swallowed, the watchdog, the keyboard free (F6) - as it was
-MouseLockRightFree(free)
+;A button of the bot's pressed as a raw mouse_event - btn RButton: MouseSteer.ahk MouseSteerButton, its own press didn't
+;reach the game; LButton: walking with the mouse only, the walk's left one pressed the way its right one is (MouseWalkLeft):
+;the lock's hotkey for that button off while it's down (free 1 - it would take that press for yours and swallow it), on
+;again once it's up (0). Only while the lock swallows clicks; the rest of the lock - your moves held, the other buttons and
+;the wheel swallowed, the watchdog, the keyboard free (F6) - as it was
+MouseLockButtonFree(btn, free)
 	{
 	if (!MouseLockClicks)
 		return
 	HotIfWinActive("ahk_class Wizard Graphical Client ahk_exe WizardGraphicalClient.exe")
 	if (free)
-		HkTry("*RButton", "Off")
+		HkTry("*" btn, "Off")
 	else
-		HkTry("*RButton", MouseLockSwallow, "On")
+		HkTry("*" btn, MouseLockSwallow, "On")
 	HotIfWinActive()
+	}
+
+;The right button's (MouseLockButtonFree)
+MouseLockRightFree(free)
+	{
+	MouseLockButtonFree("RButton", free)
 	}
 
 MouseLockKeyList()
@@ -1961,7 +1970,7 @@ MouseLockWhat(why)
 	{
 	mlNames := V1Obj({round: "a battle round", click: "a click", turn: "a mouse turn while walking", route: "the potion route's click"
 		, login: "a login click", walker: "a walker click", stats: "a click in the spellbook", lore: "lore farming"
-		, dev: "dev mode's loop", quicksell: "quick selling the backpack"})
+		, dev: "dev mode's loop", quicksell: "quick selling the backpack", walkmouse: "walking with the mouse"})
 	return mlNames.Has(why) ? mlNames[why] : why
 	}
 

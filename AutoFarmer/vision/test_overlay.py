@@ -1492,7 +1492,7 @@ class AhkParity(unittest.TestCase):
         self.assertIn('if (!sent && MsK != "")', ms)
         self.assertIn('MsTriedAt := A_TickCount - ((!probed && MsK = "") ? 9500 : 0)', ms)
         # (the raw press: the retry only when the cursor showed before and after, and let go the way it was pressed)
-        self.assertIn('if (MsK = "" && msY != "" && !msUser && !MsRaw && InStr(msCur0, "shown") && InStr(msCur1, "shown"))', ms)
+        self.assertIn('if (MsK = "" && msY != "" && !msUser && !MsRaw && !msWalk && InStr(msCur0, "shown") && InStr(msCur1, "shown"))', ms)
         self.assertIn('if (down ? MsRaw : (MsHeld = 2))', ms)
         self.assertIn('DllCall("mouse_event", "UInt", down ? 0x0008 : 0x0010', ms)
         # (AutoQuester has no mouse lock: each call of another file's function guarded - NavRead's by MouseSteerOn,
@@ -1522,10 +1522,16 @@ class AhkParity(unittest.TestCase):
         dg = '\n'.join(ahk_code(ahk_lines('Dungeons.ahk')))
         self.assertIn('MouseSteerWhyNot(true, false, true) = "" && MouseTurn(h, false) != ""', dg)
         st = '\n'.join(ahk_code(ahk_lines('Settings.ahk')))
+        # (the right button's hotkey off and on again - through MouseLockButtonFree, which the walk's raw left button
+        # shares: walking with the mouse only, test_walkmouse.py)
         m = re.search(r'\nMouseLockRightFree\(free\)\s*\{.*?\n\t\}', st, re.S)
         self.assertIsNotNone(m)
-        self.assertIn('HkTry("*RButton", "Off")', m.group(0))
-        self.assertIn('HkTry("*RButton", MouseLockSwallow, "On")', m.group(0))
+        self.assertIn('MouseLockButtonFree("RButton", free)', m.group(0))
+        m = re.search(r'\nMouseLockButtonFree\(btn, free\)\s*\{.*?\n\t\}', st, re.S)
+        self.assertIsNotNone(m)
+        self.assertIn('if (!MouseLockClicks)\n\t\treturn', m.group(0))
+        self.assertIn('HkTry("*" btn, "Off")', m.group(0))
+        self.assertIn('HkTry("*" btn, MouseLockSwallow, "On")', m.group(0))
         af = '\n'.join(ahk_code(ahk_lines('Autofarmer.ahk')))
         # (and the walking speed not counted when Cheat Engine has the heartbeat script: its walking key did nothing)
         self.assertRegex(af, r'\nif \(SpeedSetting\(\) && \(!fast \|\| mskCe = "" \|\| !InStr\(V1FileRead\(CeScriptPath\(mskCe\), "UTF-8"\), '

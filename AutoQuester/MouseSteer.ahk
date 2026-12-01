@@ -12,6 +12,10 @@
 ; A/D as before (turns on the spot always A/D) - and why, in debug.log (MouseSteerNote). Setting: mousesteer (on unless
 ; 0). In AutoFarmer your mouse is locked for the turn (mouselock - Settings.ahk MouseLockOn): what it swallows doesn't end
 ; the turn, your keys still do.
+;
+; Also here: walking with the mouse only (Settings: walkmouse, off unless 1) - every movement key the bot presses goes
+; through MoveKey, the key itself with the setting off; on, the game's own mouse walking instead (its Player's Guide: both
+; buttons held walk the wizard forward, the mouse slid with the right button held turns him) - MouseWalkWant and after.
 
 ;How far one mouse count turns the wizard (degrees, its sign the way it turns - "" not measured yet) and the WkNavSign it
 ;was measured under, off till (tick), probes that found no turn, the right button held by the bot, the window check
@@ -39,6 +43,25 @@ global MsStandK
 ;mouse_event for the rest of the run (1: the bot's own press didn't reach the game and that one turned him - MouseTurn,
 ;MouseSteerButton), and the last measuring miss in words: which half failed (MouseSteerGaveUp)
 global MsYawWhy, MsRaw, MsMissWhy
+;Walking with the mouse only (walkmouse - MoveKey): the movement keys it holds now ({f, b, sl, sr, l, r: 1} - forward, back,
+;a strafe, a turn; "" none yet), the buttons it holds (MwL 1; MwR 1 AutoHotkey's own press, 2 raw - as MouseSteerButton
+;presses it -, 3 a mouse turn's own press it shares), how far it has turned round for a back-up or a strafe (degrees, +
+;right), and whether the camera's been turned since the wizard last faced it (standing: a short press of both faces him so)
+global MwWant, MwL, MwR, MwSpun, MwCam
+;Your pointer as the walk took the mouse (MwX0 "" not taken), when it took it, the mouse lock held for it and when that was
+;last renewed, when it last held no key (the mouse given back half a second on - MouseWalkTick)
+global MwX0, MwY0, MwFrom, MwLock, MwLockAt, MwIdleAt
+;The turn held: its way (-1 left, 1 right, 0 none), since when, the degrees slid for it so far, a count's fraction left over
+global MwTurn, MwTurnFrom, MwTurnDone, MwTurnRest
+;Why its buttons are let go though keys are held ("" pressed as wanted - pressed again once it's over: MouseWalkTick), a
+;zone change by the game's log since when and when the last one ended, the walk's timer on, clicks of the bot's own under way
+;(MouseWalkPause)
+global MwOff, MwLoadAt, MwLoadEnd, MwTicking, MwPause
+;When the walk was held back with keys held, from pressed (MwOff from none - Walker.ahk WalkStep: a walk held back isn't
+;stuck, and 15 s of it is said where you see it; 0 pressed), the bot's last Escape (MouseWalkEscaped - the game's menu may
+;have opened) and the look for that menu (when, up - 1, not - 0, not read - 2: MouseWalkMenu), and a recorded route being
+;replayed (MouseWalkReplay - a turn key up with nothing else held keeps the right button for the recording's next key)
+global MwOffAt, MwEscAt, MwMenuAt, MwMenuUp, MwReplay
 
 ;The setting (mousesteer, on unless 0) and the game's memory there to read the facing by
 MouseSteerOn()
@@ -245,10 +268,24 @@ MouseSteerMove(c)
 ;marked as the script's own): AutoFarmer's mouse lock swallows your right button with a hotkey, and a raw mouse_event
 ;call would look like yours to it (Settings.ahk MouseLockKeys). MsRaw (that press didn't reach the game, a raw one turned
 ;him - MouseTurn): a raw mouse_event, the lock's right-button hotkey off while it's down (Settings.ahk MouseLockRightFree -
-;the rest of the lock as it was). Let go the way it was pressed (MsHeld 2: raw)
+;the rest of the lock as it was). Let go the way it was pressed (MsHeld 2: raw). Walking with the mouse only (MoveKey): the
+;walk holding it already - shared (MsHeld 3), never let go under the walk; the walk taking on one held here (MouseStandTurn's
+;W tap) - the walk's from here if it's still held when this one ends
 MouseSteerButton(down)
 	{
-	global MsHeld ; (v1 globals it sets)
+	global MsHeld, MwR ; (v1 globals it sets)
+	if (down && MwR)
+		{
+		MsHeld := 3
+		return
+		}
+	if (!down && (MsHeld = 3 || MwR = 3))
+		{
+		if (MwR = 3)
+			MwR := MsHeld
+		MsHeld := 0
+		return
+		}
 	if (down ? MsRaw : (MsHeld = 2))
 		{
 		if (down && V1IsFunc("MouseLockRightFree"))
@@ -351,7 +388,11 @@ MouseTurn(h, byMem := true)
 	;(your mouse locked till it's back where it was, in AutoFarmer - Settings.ahk MouseLockOn; your keys still end the turn)
 	if (V1IsFunc("MouseLockOn"))
 		%"MouseLockOn"%.Call("turn")
-	MouseMove(msPx, msPy, 0)
+	;(walking with the mouse only - MoveKey: the walk's buttons are down at the press point already - the pointer not moved
+	;to it nor back after: with the right button down a move turns him)
+	msWalk := MwR = 1 || MwR = 2
+	if (!msWalk)
+		MouseMove(msPx, msPy, 0)
 	;(your clicks swallowed too now the pointer's on the game - Settings.ahk MouseLockMoved: no tick runs in this Critical)
 	if (V1IsFunc("MouseLockMoved"))
 		%"MouseLockMoved"%.Call()
@@ -373,7 +414,7 @@ MouseTurn(h, byMem := true)
 			;window is under the press point - once a run - and the try once more with the button pressed by a raw
 			;mouse_event, the mouse lock's right-button hotkey off for it (MouseSteerButton): pressed so for the rest of
 			;the run if that turns him)
-			if (MsK = "" && msY != "" && !msUser && !MsRaw && InStr(msCur0, "shown") && InStr(msCur1, "shown"))
+			if (MsK = "" && msY != "" && !msUser && !MsRaw && !msWalk && InStr(msCur0, "shown") && InStr(msCur1, "shown"))
 				{
 				MouseSteerUnderSay(msPx, msPy, msCur0, msCur1)
 				msRetry := true
@@ -476,8 +517,8 @@ MouseTurn(h, byMem := true)
 		{
 		MouseSteerButton(0)
 		Sleep(20)
-		;(the mouse back where it was - not if you've taken it meanwhile)
-		if (!MouseSteerYours(msFrom))
+		;(the mouse back where it was - not if you've taken it meanwhile, nor under the walk's buttons)
+		if (!msWalk && !MouseSteerYours(msFrom))
 			MouseMove(msX0, msY0, 0)
 		if (V1IsFunc("MouseLockOff"))
 			%"MouseLockOff"%.Call("turn")
@@ -659,7 +700,10 @@ MouseStandTurn(h)
 	;(your mouse locked till it's back where it was, in AutoFarmer - Settings.ahk MouseLockOn)
 	if (V1IsFunc("MouseLockOn"))
 		%"MouseLockOn"%.Call("turn")
-	MouseMove(msPx, msPy, 0)
+	;(the walk's buttons down at the press point already - walking with the mouse only: not moved, as MouseTurn)
+	msWalk := MwR = 1 || MwR = 2
+	if (!msWalk)
+		MouseMove(msPx, msPy, 0)
 	;(your clicks swallowed too now the pointer's on the game - Settings.ahk MouseLockMoved)
 	if (V1IsFunc("MouseLockMoved"))
 		%"MouseLockMoved"%.Call()
@@ -810,8 +854,8 @@ MouseStandTurn(h)
 		{
 		MouseSteerButton(0)
 		Sleep(20)
-		;(the mouse back where it was - not if you've taken it meanwhile)
-		if (!MouseSteerYours(msFrom))
+		;(the mouse back where it was - not if you've taken it meanwhile, nor under the walk's buttons)
+		if (!msWalk && !MouseSteerYours(msFrom))
 			MouseMove(msX0, msY0, 0)
 		if (V1IsFunc("MouseLockOff"))
 			%"MouseLockOff"%.Call("turn")
@@ -865,18 +909,19 @@ MouseStandTurn(h)
 	}
 
 ;A W tap of ms with the right button held (MouseStandTurn, inside its Critical): the wizard turns to face where the
-;camera does, a short step that way. W let go however it ends
+;camera does, a short step that way. W let go however it ends. Through MoveKey: walking with the mouse only, the left
+;button's tap instead - both held is the game's W
 MouseStandTap(ms)
 	{
 	global KeysDown, HeldW, WkWalkFrom ; (v1 globals it sets)
 	KeysDown := 1
-	Send("{Blind}{w down}")
+	MoveKey("w", 1)
 	HeldW := 1, WkWalkFrom := A_TickCount
 	try
 		Sleep(ms)
 	finally
 		{
-		Send("{Blind}{w up}")
+		MoveKey("w", 0)
 		HeldW := 0
 		}
 	}
@@ -905,6 +950,605 @@ MouseTurnAny(h)
 	return MouseStandTurn(h)
 	}
 
+;---- Walking with the mouse only (Settings: walkmouse) ----
+;Every movement key the bot presses - the walker's, the potion runs' and their recorded ways', the dungeon runs', the
+;party's, the mob loop's, the afk step's - goes down and up through MoveKey. With walkmouse on the mouse does it instead,
+;the game's own mouse walking: both buttons held with the pointer in the middle of the scene (MouseSteerPoint) walk the
+;wizard forward; the mouse slid with the right button held turns him running, or the camera standing - a short press of
+;both then faces him that way (as MouseStandTurn's W tap); a back-up (S) is a turn round, a walk and a turn back; a strafe
+;(Q/E) the same a quarter round. A turn key held t ms slides as far as A/D turns him in t ms (MouseWalkTurnDue). The mouse
+;is taken only with Wizard101 in front, no key or button of yours down, no window over the middle of the game and not the
+;game's own menu after an Escape of the bot's (MouseWalkMenu - closed) - held back otherwise, pressed once it can (a walk
+;held back isn't stuck: Walker.ahk WalkStep); its buttons let go at a loading screen and pressed again after it; your
+;pointer and the mouse lock (Settings.ahk "walkmouse") held the whole walk, given back once no key's held. Every release of
+;the keys (ReleaseKeys, BotOnError - MoveKeysUp) lets go of it all
+
+;The setting: walkmouse (off unless 1 - AutoFarmer's Stat, KillCalc.ahk; AutoQuester has no settings: the keys, as ever)
+MouseWalkOn()
+	{
+	;(looked up once - asked at every movement key and by the walk's timer)
+	static mwStat := "-"
+	if (mwStat = "-")
+		mwStat := V1IsFunc("Stat") ? %"Stat"% : 0
+	return (mwStat && IsObject(Stats)) ? mwStat.Call("walkmouse") = 1 : false
+	}
+
+;Which movement a key is: "f" forward (W, Up), "b" back (S, Down), "l" / "r" a turn (A, Left / D, Right), "sl" / "sr" a
+;strafe (Q / E); "" not a movement key (X, Space, Escape, the teleport keys...)
+MoveKind(key)
+	{
+	static kinds := ""
+	if (!IsObject(kinds))
+		kinds := V1Obj({w: "f", up: "f", s: "b", down: "b", a: "l", left: "l", d: "r", right: "r", q: "sl", e: "sr"})
+	return kinds.Has(key) ? kinds[key] : ""
+	}
+
+;A key down (1) or up (0) - the one way the bot presses a movement key. walkmouse off, or not a movement key: the key, as
+;the call had it ({Blind} unless blind is false). On: the mouse instead (MouseWalkWant) - and a key the mouse holds is let
+;go by the mouse, the setting switched off meanwhile or not. False: the mouse couldn't be taken now (why in debug.log) - the
+;key's kept held all the same, pressed once it can (MouseWalkTick)
+MoveKey(key, down, blind := true)
+	{
+	mkKind := MoveKind(key)
+	if (mkKind != "" && (down ? MouseWalkOn() : (IsObject(MwWant) && MwWant.Has(mkKind))))
+		return MouseWalkWant(mkKind, down)
+	Send((blind ? "{Blind}" : "") "{" key (down ? " down}" : " up}"))
+	return true
+	}
+
+;Every movement key up - W/A/S/D sent whether walkmouse is on or not: one held from before it was switched on goes up too
+;- and the walk by the mouse let go, no button left down (ReleaseKeys, BotOnError)
+MoveKeysUp()
+	{
+	Send("{Blind}{w up}{a up}{s up}{d up}")
+	MouseWalkLetGo()
+	}
+
+;A movement wanted by the mouse (down 1) or not any more (0) - MoveKey's with walkmouse on. A turn ending (or turning the
+;other way): slid to its time first, the right button still down; then the buttons made to match (MouseWalkApply).
+;KeysDown set while any is held: every let-go of the walker's and the main loop's (ReleaseKeys where KeysDown || HeldW)
+;sees it. Critical: the walk's timer never runs half way through it
+MouseWalkWant(kind, down)
+	{
+	global MwWant, MwTurn, MwTurnFrom, MwTurnDone, MwTurnRest, KeysDown ; (sets)
+	mwCrit := A_IsCritical
+	Critical()
+	if (!IsObject(MwWant))
+		MwWant := V1Obj()
+	if (down)
+		MwWant[kind] := 1
+	else
+		MwWant.Delete(kind)
+	if (MwWant.Count)
+		KeysDown := 1
+	mwT := (MwWant.Has("r") ? 1 : 0) - (MwWant.Has("l") ? 1 : 0)
+	if (mwT != MwTurn)
+		{
+		if (MwTurn)
+			MouseWalkTurnDue()
+		MwTurn := mwT, MwTurnFrom := A_TickCount, MwTurnDone := 0, MwTurnRest := 0
+		}
+	mwOk := MouseWalkApply()
+	if (!mwCrit)
+		Critical("Off")
+	return mwOk
+	}
+
+;The buttons made to match the keys held (MwWant): the mouse taken first if it isn't (MouseWalkTake - byTick: the walk's
+;timer pressing a held key again), then a back-up's or strafe's turn round - or back - slid (running, the wizard turns;
+;standing, the camera), the left button down while it walks and up as it stops - up first: he stops, then turns back.
+;Nothing held: the camera turned since he faced it - a short press of both turns him to it (MouseWalkTap) - and the right
+;button up; the mouse given back half a second on (MouseWalkTick). False: the mouse couldn't be taken
+MouseWalkApply(byTick := false)
+	{
+	global MwSpun, MwCam, MwIdleAt ; (sets)
+	mwMove := MwWant.Has("f") || MwWant.Has("b") || MwWant.Has("sl") || MwWant.Has("sr")
+	mwSpin := MwWant.Has("f") ? 0 : MwWant.Has("b") ? 180 : MwWant.Has("sl") ? -90 : MwWant.Has("sr") ? 90 : 0
+	if (!mwMove && MwL)
+		MouseWalkLeft(0)
+	if (MwWant.Count && !MwR && !MouseWalkTake(byTick))
+		return false
+	if (MwR && mwSpin != MwSpun)
+		{
+		MouseWalkSlide(mwSpin - MwSpun)
+		MwSpun := mwSpin
+		if (!MwL)
+			MwCam := 1
+		}
+	if (mwMove && MwR && !MwL)
+		MouseWalkLeft(1)
+	if (!MwWant.Count)
+		{
+		;(a recorded route replayed - MouseWalkReplay: the camera's turn kept, the right button still down - the recording's
+		;next forward key faces him to it (MouseWalkLeft) with no step it never had; none in 300 ms: the short press of both
+		;and the right button up then, MouseWalkTick)
+		if (MwReplay && MwCam && MwR)
+			{
+			MwIdleAt := A_TickCount
+			return true
+			}
+		if (MwCam && MwR)
+			MouseWalkTap()
+		MwCam := 0, MwSpun := 0
+		MouseWalkRight(0)
+		MwIdleAt := A_TickCount
+		}
+	return true
+	}
+
+;Why the walk can't take the mouse now ("" it can): Wizard101 not in front, the bot off, a battle, a click of the bot's own
+;under way, a loading screen (MouseWalkLoading), a key or button of yours down, the game's own menu maybe up after an Escape
+;of the bot's (MouseWalkMenu - the left button on it is a click: closed), a window over the middle of the game
+;(MouseSteerWindowClear - the press point's window and the words there, its look kept 2.5 s). byTick - a held key pressed
+;again by the walk's timer: not within half a second of a loading screen's end, and only once you've left the keyboard
+;and mouse alone 1.5 s (the bot's own input never counts - UserIdle); a look at the screen it couldn't make - the timer came
+;in the middle of another reading of the screen (OcrRect takes one at a time) - not kept for the 2.5 s: the look before put
+;back, the screen read afresh next time
+MouseWalkWhyNot(byTick := false)
+	{
+	global MsWinAt, MsWinOk, MsWinWhy ; (sets)
+	if (!GameActive())
+		return "Wizard101 not in front"
+	if (!WalkBotOn())
+		return "the bot's off"
+	if (inbattle = 1)
+		return "a battle"
+	if (MwPause)
+		return "a click of the bot's own"
+	if (MouseWalkLoading() || (byTick && Max(V1N(MwLoadEnd), V1N(WkLoadedAt)) > A_TickCount - 500))
+		return "a loading screen"
+	if (byTick && UserIdle() < 1500)
+		return "you're at the keyboard or mouse"
+	if (GetKeyState("LButton", "P") || GetKeyState("RButton", "P") || GetKeyState("MButton", "P") || GetKeyState("Shift", "P")
+		|| GetKeyState("Ctrl", "P") || GetKeyState("Alt", "P") || GetKeyState("LWin", "P") || GetKeyState("RWin", "P"))
+		return "a key or button of yours is down"
+	;(the game's menu - its words aren't the window check's, and its QUIT / IDLE / HELP / OK row is below where that reads)
+	mwMenu := MouseWalkMenu()
+	if (mwMenu != "")
+		return mwMenu
+	mwAt := MsWinAt, mwOk := MsWinOk, mwWas := MsWinWhy
+	if (!MouseSteerWindowClear())
+		{
+		;(no why: a look begun in what the timer came in on, not finished - not clear yet)
+		mwWhy := MsWinWhy != "" ? MsWinWhy : "the middle of the game being read"
+		if (byTick && MsWinWhy = "the middle of the game couldn't be read")
+			MsWinAt := mwAt, MsWinOk := mwOk, MsWinWhy := mwWas
+		return mwWhy
+		}
+	return ""
+	}
+
+;The mouse taken for the walk (MouseWalkWhyNot): your pointer kept - the first one, while it's not given back yet - and
+;moved to the press point, your mouse locked (Settings.ahk MouseLockOn "walkmouse" - renewed by MouseWalkTick), the right
+;button down. A mouse turn holding the right button already (MouseStandTurn's W tap): shared - its pointer, its lock, its
+;checks - but for the game's menu maybe up (MouseWalkMenu: not closed from inside the turn). A turn held meanwhile is timed
+;from this press. False: held back - why in MwOff (said in debug.log; since when, MwOffAt), pressed by the walk's timer once
+;it can
+MouseWalkTake(byTick := false)
+	{
+	global MwR, MwX0, MwY0, MwFrom, MwLock, MwLockAt, MwOff, MwOffAt, MwTurnFrom, MwTurnDone, MwTurnRest ; (sets)
+	mwWhy := MsHeld ? MouseWalkMenu(false) : MouseWalkWhyNot(byTick)
+	if (MsHeld && mwWhy = "")
+		{
+		MwR := 3, MwOff := "", MwOffAt := 0
+		MouseWalkTimer()
+		return true
+		}
+	if (mwWhy != "")
+		{
+		if (mwWhy != MwOff)
+			MouseSteerNote("walking with the mouse: held back - " mwWhy " (pressed once it's over)")
+		if (MwOff = "")
+			MwOffAt := A_TickCount
+		MwOff := mwWhy
+		MouseWalkTimer()
+		return false
+		}
+	if (MwX0 = "")
+		{
+		MouseGetPos(&mwX, &mwY)
+		MwX0 := mwX, MwY0 := mwY, MwFrom := A_TickCount
+		}
+	if (!MwLock && V1IsFunc("MouseLockOn"))
+		%"MouseLockOn"%.Call("walkmouse"), MwLock := 1, MwLockAt := A_TickCount
+	MouseSteerPoint(&mwPx, &mwPy)
+	MouseMove(mwPx, mwPy, 0)
+	;(your clicks swallowed too now the pointer's on the game - Settings.ahk MouseLockMoved)
+	if (V1IsFunc("MouseLockMoved"))
+		%"MouseLockMoved"%.Call()
+	MouseWalkRight(1)
+	MwTurnFrom := A_TickCount, MwTurnDone := 0, MwTurnRest := 0
+	if (MwOff != "")
+		MouseSteerNote("walking with the mouse: pressed again (" MwOff " over)")
+	MwOff := "", MwOffAt := 0
+	MouseWalkTimer()
+	return true
+	}
+
+;The walk's left button down (1) or up (0), pressed the way the right one's held: AutoHotkey's own press (MwL 1 - the mouse
+;lock's hotkeys never take the script's own input for yours); a raw mouse_event (MwL 2) once AutoHotkey's own right press
+;didn't reach the game (MsRaw - the right one raw: MwR 2, or a mouse turn's raw press shared), the lock's left-button hotkey
+;off while it's down (Settings.ahk MouseLockButtonFree - as MouseSteerButton's right one). Let go the way it was pressed.
+;Down: he faces where the camera does (MwCam over)
+MouseWalkLeft(down)
+	{
+	global MwL, MwCam ; (sets)
+	mwRaw := down ? (MwR = 2 || (MwR = 3 && MsHeld = 2) || MsRaw) : (MwL = 2)
+	if (mwRaw)
+		{
+		if (down && V1IsFunc("MouseLockButtonFree"))
+			%"MouseLockButtonFree"%.Call("LButton", 1)
+		DllCall("mouse_event", "UInt", down ? 0x0002 : 0x0004, "Int", 0, "Int", 0, "UInt", 0, "UPtr", 0)
+		if (!down && V1IsFunc("MouseLockButtonFree"))
+			%"MouseLockButtonFree"%.Call("LButton", 0)
+		}
+	else
+		Send("{Blind}{LButton " (down ? "down" : "up") "}")
+	MwL := down ? (mwRaw ? 2 : 1) : 0
+	if (down)
+		MwCam := 0
+	}
+
+;The walk's right button down (1) or up (0), pressed as a mouse turn's is (MouseSteerButton: a raw mouse_event once
+;AutoHotkey's own press didn't reach the game - MsRaw) and held as MwR. A mouse turn holding it already (MouseStandTurn's
+;W tap): shared (3) - that turn lets go of it; one sharing the walk's (MouseTurn walking on - MsHeld 3) as the walk lets go:
+;the turn's from there
+MouseWalkRight(down)
+	{
+	global MsHeld, MwR ; (sets)
+	if (down)
+		{
+		if (MwR)
+			return
+		if (MsHeld)
+			{
+			MwR := 3
+			return
+			}
+		MouseSteerButton(1)
+		MwR := MsHeld, MsHeld := 0
+		return
+		}
+	if (MwR = 1 || MwR = 2)
+		{
+		if (MsHeld = 3)
+			{
+			MsHeld := MwR, MwR := 0
+			return
+			}
+		MsHeld := MwR, MwR := 0
+		MouseSteerButton(0)
+		return
+		}
+	MwR := 0
+	}
+
+;A short press of both buttons (the right one down already): the wizard faces where the camera does, a short step that
+;way - as MouseStandTurn's W tap, as long as its first (120 ms at 1x)
+MouseWalkTap()
+	{
+	mwSpd := SpeedNow ? SpeedNow : 1
+	MouseWalkLeft(1)
+	Sleep(Max(40, Round(120 / mwSpd)))
+	MouseWalkLeft(0)
+	}
+
+;A turn held (MwTurn) slid as far as A/D would have turned him by now: the walker's TurnRate (degrees a ms of A/D held -
+;0.15 till it's measured) at the game's speed (SpeedNow), from the game's start after the key goes down (WkTurnDelay - the
+;timed turns hold A/D that much longer): a turn key held t ms turns him the angle A/D held t ms would. Running (both buttons
+;down) the wizard turns; standing, the camera (MwCam - a short press of both faces him that way once the keys are up)
+MouseWalkTurnDue()
+	{
+	global MwTurnDone, MwCam ; (sets)
+	if (!MwTurn || !MwR)
+		return
+	mwSpd := SpeedNow ? SpeedNow : 1
+	mwRate := (V1IsNum(TurnRate) && TurnRate > 0 ? TurnRate : 0.15) * mwSpd
+	mwDue := Max(0, A_TickCount - MwTurnFrom - V1N(WkTurnDelay) / mwSpd) * mwRate
+	if (mwDue - MwTurnDone < 0.5)
+		return
+	MouseWalkSlide(MwTurn * (mwDue - MwTurnDone))
+	MwTurnDone := mwDue
+	if (!MwL)
+		MwCam := 1
+	}
+
+;The mouse slid deg degrees' worth (+ right), the right button held: running, the wizard turns; standing, the camera. A
+;count's worth: MouseTurn's measured one (MsK - its size only: a key's way is the screen's, while the memory's heading may be
+;the other way round), else MouseWalkK's - times how much further a slide with no look on the way turns him (MsStandK: MsK
+;is read 40 ms after each slide, the wizard still following the camera - a turn from standing went 1.3-1.8 times as far).
+;A third of the game's width at most at once, 35 ms between (the game takes a slide up every 25-40 ms - MouseSteerMove); a
+;count's fraction kept for the next slide (MwTurnRest)
+MouseWalkSlide(deg)
+	{
+	global MwTurnRest ; (sets)
+	mwK := (V1IsNum(MsK) && Abs(MsK) >= 0.02 && Abs(MsK) <= 5) ? Abs(MsK) : MouseWalkK()
+	if (V1IsNum(MsStandK))
+		mwK := mwK * MsStandK
+	mwC := deg / mwK + V1N(MwTurnRest)
+	mwN := mwC >= 0 ? Floor(mwC) : Ceil(mwC)
+	MwTurnRest := mwC - mwN
+	mwMost := Max(8, Round(V1N(GameW) * 0.3))
+	while (mwN != 0)
+		{
+		mwS := mwN > mwMost ? mwMost : mwN < -mwMost ? -mwMost : mwN
+		MouseSteerMove(mwS), mwN -= mwS
+		if (mwN != 0)
+			Sleep(35)
+		}
+	}
+
+;How far one mouse count turns the wizard (degrees) before MouseTurn has measured it this run: the measuring on your PC
+;(debug.log 2026-11-30: "a mouse count turns the wizard 0.338 degrees" - 11 degrees for 32 counts)
+MouseWalkK()
+	{
+	return 0.338
+	}
+
+;A zone change under way by the game's log - its loading screen: a walk by the mouse carried through one walks on by itself
+;after it (players say so), so its buttons are let go as one starts (MouseWalkTick) and pressed again once it's over. Read
+;from where it was last read, at most every 150 ms (as Walker.ahk WalkZone reads it - its own place in the log: this runs in
+;the walk's timer too, never inside WalkZone's own reading; a log started afresh from its top), or the walker's own
+;WkLoading. One the log never says is over: over after 90 s, as WalkZone has it. 1 loading, 0 not
+MouseWalkLoading()
+	{
+	static mlPath := "", mlPos := -1, mlOn := 0, mlAt := 0, mlPathAt := 0
+	global MwLoadAt, MwLoadEnd ; (sets)
+	if (A_TickCount - mlAt < 150)
+		return mlOn || WkLoading = 1
+	mlAt := A_TickCount
+	;(the game's log beside it - looked up again every 30 s: the game restarted)
+	if (mlPath = "" || A_TickCount - mlPathAt > 30000)
+		{
+		mlPathAt := A_TickCount
+		mlExe := V1Try(WinGetProcessPath, WkGameWT())
+		if (mlExe != "")
+			{
+			SplitPath(mlExe, , &mlDir)
+			if (mlDir "\WizardClient.log" != mlPath)
+				mlPath := mlDir "\WizardClient.log", mlPos := -1
+			}
+		}
+	mlSize := mlPath = "" ? "" : V1Try(FileGetSize, mlPath)
+	if (mlSize != "")
+		{
+		;(its first look: from here on - what's in it is history)
+		if (mlPos < 0)
+			mlPos := mlSize
+		else if (mlSize < mlPos)
+			mlPos := 0
+		if (mlSize > mlPos)
+			{
+			;(64 bytes back over the last read: a line written half way then read whole)
+			mlFrom := Max(mlPos - 64, mlSize - 262144, 0), mlText := ""
+			try
+				{
+				mlFile := FileOpen(mlPath, "r", "CP0")
+				mlFile.Pos := mlFrom
+				mlText := mlFile.Read(mlSize - mlFrom)
+				mlFile.Close()
+				}
+			mlPos := mlSize
+			mlStart := InStr(mlText, "MSG_ZoneTransferRequest", false, -1)
+			mlDone := Max(InStr(mlText, "ConnectComplete destination", false, -1), InStr(mlText, "Finished loading zone", false, -1))
+			if (mlStart > mlDone)
+				{
+				if (!mlOn)
+					MwLoadAt := A_TickCount
+				mlOn := 1
+				}
+			else if (mlDone && mlOn)
+				mlOn := 0, MwLoadEnd := A_TickCount
+			}
+		}
+	if (mlOn && A_TickCount - MwLoadAt > 90000)
+		mlOn := 0, MwLoadEnd := A_TickCount
+	return mlOn || WkLoading = 1
+	}
+
+;The walk's timer (every 20 ms while it holds a key or the mouse): its buttons let go at once - the keys still held (MwOff,
+;MouseWalkHoldBack) - for a loading screen, the game not in front, the bot off, a battle; pressed again once that's over
+;(MouseWalkApply by the timer's rules); a turn held slid as A/D would have turned him by now (MouseWalkTurnDue); the mouse
+;lock renewed every 5 s; the mouse given back half a second after the last key came up; stops itself once there's nothing.
+;A recorded route's turn kept (MouseWalkApply, MwReplay) with no key 300 ms on: the short press of both that faces him to
+;the camera - not in a battle, a loading screen, the game behind or the bot off: let go only - and the right button up
+MouseWalkTick()
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	global MwTicking, MwLockAt, MwCam, MwSpun, MwIdleAt ; (sets)
+	Critical()
+	if (!IsObject(MwWant) || !MwWant.Count)
+		{
+		if (MwCam && MwR && A_TickCount - MwIdleAt >= 300)
+			{
+			if (GameActive() && WalkBotOn() && inbattle != 1 && !MouseWalkLoading())
+				MouseWalkTap()
+			MwCam := 0, MwSpun := 0
+			MouseWalkRight(0)
+			MwIdleAt := A_TickCount
+			}
+		if ((MwX0 != "" || MwLock) && A_TickCount - MwIdleAt < 500)
+			return
+		MouseWalkGive()
+		SetTimer(MouseWalkTick, 0), MwTicking := 0
+		return
+		}
+	if (MwR = 1 || MwR = 2)
+		{
+		mwWhy := !GameActive() ? "Wizard101 not in front" : !WalkBotOn() ? "the bot's off" : inbattle = 1 ? "a battle"
+			: MouseWalkLoading() ? "a loading screen" : ""
+		if (mwWhy != "")
+			MouseWalkHoldBack(mwWhy)
+		}
+	if (!MwR && MwOff != "")
+		MouseWalkApply(true)
+	if (MwTurn && MwR)
+		MouseWalkTurnDue()
+	if (MwLock && A_TickCount - MwLockAt > 5000)
+		{
+		MwLockAt := A_TickCount
+		if (V1IsFunc("MouseLockOn") && V1IsFunc("MouseLockOff"))
+			%"MouseLockOn"%.Call("walkmouse"), %"MouseLockOff"%.Call("walkmouse")
+		}
+	}
+
+;The walk's timer on (MouseWalkTick), once
+MouseWalkTimer()
+	{
+	global MwTicking ; (sets)
+	if (!MwTicking)
+		MwTicking := 1, SetTimer(MouseWalkTick, 20)
+	}
+
+;The walk's buttons let go at once, its keys still held (MwOff: why - pressed again by MouseWalkTick once it's over). A
+;loading screen forgets a back-up's turn round: the new zone faces him its own way
+MouseWalkHoldBack(why)
+	{
+	global MwOff, MwOffAt, MwSpun, MwCam ; (sets)
+	if (MwL)
+		MouseWalkLeft(0)
+	MouseWalkRight(0)
+	if (why = "a loading screen")
+		MwSpun := 0, MwCam := 0
+	if (why != MwOff)
+		MouseSteerNote("walking with the mouse: let go - " why " (the keys still held: pressed again once it's over)")
+	if (MwOff = "")
+		MwOffAt := A_TickCount
+	MwOff := why
+	}
+
+;An Escape of the bot's about to go (Walker.ahk PressKey, WalkCloseGameMenu; Potions.ahk's after an X; Autofarmer.ahk Log):
+;with nothing else open it opens the game's own menu - looked for before the walk presses again (MouseWalkMenu), its
+;buttons let go first (the left one let go over the menu would be a click on it), its keys kept
+MouseWalkEscaped()
+	{
+	global MwEscAt, MwMenuAt ; (sets)
+	MwEscAt := A_TickCount, MwMenuAt := 0
+	if (MwR = 1 || MwR = 2)
+		MouseWalkHoldBack("an Escape of the bot's")
+	}
+
+;Why the walk mayn't press for the game's own menu ("" it may) - looked for only within a minute of an Escape of the bot's
+;(MouseWalkEscaped: with nothing else open Escape opens it, and Walker.ahk WalkCloseGameMenu's look can miss it, leaving it
+;up; the window check doesn't know its words), or after while it was last seen up: the walk's left button on it is a click
+;on whatever option is under the press point. Not looked at in the first second after the Escape (it may still be opening);
+;then by Walker.ahk WalkGameMenuOpen, its look kept 2.5 s as MsWinAt's - one it couldn't make (another reading of the screen
+;under way: OcrRect takes one at a time) not clear either, looked at again half a second on. Up: closed (shut -
+;WalkCloseGameMenu: Escape, its OK if need be; not from inside a mouse turn, nor while a close is under way - one that said
+;"left to you" not tried again for 30 s) and looked at afresh after. Its Critical put back after the close: that one's own
+;Critical("Off") ends the caller's
+MouseWalkMenu(shut := true)
+	{
+	static mwBusy := 0, mwLeftAt := 0
+	global MwMenuAt, MwMenuUp, MsWinAt ; (sets)
+	;(a minute after the Escape - but a menu last seen up, or not read, is looked for till it's seen gone)
+	if ((!MwEscAt || A_TickCount - MwEscAt > 60000) && !MwMenuUp)
+		return ""
+	if (A_TickCount - MwEscAt < 1000)
+		return "an Escape of the bot's a moment ago (the game's menu may be opening)"
+	if (mwBusy)
+		return "the game's menu (being closed)"
+	if (!MwMenuAt || A_TickCount - MwMenuAt >= 2500)
+		{
+		mwUp := WalkGameMenuOpen()
+		if (!mwUp && ErrorLevel)
+			MwMenuUp := 2, MwMenuAt := A_TickCount - 2000
+		else
+			MwMenuUp := mwUp ? 1 : 0, MwMenuAt := A_TickCount
+		}
+	if (MwMenuUp = 2)
+		return "the game's menu not looked for yet (the screen being read)"
+	if (!MwMenuUp)
+		return ""
+	if (shut && (!mwLeftAt || A_TickCount - mwLeftAt > 30000))
+		{
+		mwBusy := 1, mwCrit := A_IsCritical, mwShut := ""
+		try
+			mwShut := WalkCloseGameMenu(false)
+		finally
+			{
+			mwBusy := 0
+			if (mwCrit)
+				Critical()
+			}
+		if (mwShut = 2)
+			mwLeftAt := A_TickCount
+		MwMenuAt := 0, MsWinAt := 0
+		MouseSteerNote("walking with the mouse: the game's menu was up - " (mwShut = 1 ? "closed" : mwShut = 2 ? "it didn't close (left to you - tried again in 30 s)" : "not closed now (the bot mayn't act, or it wasn't read again)") " - no press of the left button on it")
+		}
+	return "the game's menu"
+	}
+
+;A recorded route being replayed (on 1 - Potions.ahk PotionReplay) or over (0): while it is, a turn key coming up with no
+;other key held keeps the right button down and the camera's turn (MouseWalkApply) - the recording's next forward key faces
+;him to it with no step the recording never had; none within 300 ms: the short press of both and the right button up then
+;(MouseWalkTick). Over: a turn kept so finished at once - the short press, the right button up
+MouseWalkReplay(on)
+	{
+	global MwReplay ; (sets)
+	mwCrit := A_IsCritical
+	Critical()
+	MwReplay := on ? 1 : 0
+	if (!on && MwCam && MwR && IsObject(MwWant) && !MwWant.Count)
+		MouseWalkApply()
+	if (!mwCrit)
+		Critical("Off")
+	}
+
+;A click of the bot's own coming (on 1 - Walker.ahk WalkClick, a recorded potion route's click): the walk's buttons let go
+;first, its keys kept; over (0): pressed again by MouseWalkTick
+MouseWalkPause(on)
+	{
+	global MwPause ; (sets)
+	mwCrit := A_IsCritical
+	Critical()
+	MwPause := on ? V1N(MwPause) + 1 : Max(0, V1N(MwPause) - 1)
+	if (on && (MwR = 1 || MwR = 2))
+		MouseWalkHoldBack("a click of the bot's own")
+	if (!mwCrit)
+		Critical("Off")
+	}
+
+;The mouse given back: both buttons up, your pointer back where it was (not if you've used the keyboard or mouse since it
+;was taken, or the game's behind - MouseSteerYours), the mouse lock let go
+MouseWalkGive()
+	{
+	global MwX0, MwLock ; (sets)
+	if (MwL)
+		MouseWalkLeft(0)
+	MouseWalkRight(0)
+	if (MwX0 != "")
+		{
+		Sleep(20)
+		if (!MouseSteerYours(MwFrom))
+			MouseMove(MwX0, MwY0, 0)
+		MwX0 := ""
+		}
+	if (MwLock)
+		{
+		MwLock := 0
+		if (V1IsFunc("MouseLockOff"))
+			%"MouseLockOff"%.Call("walkmouse")
+		}
+	}
+
+;Every key the walk holds let go and the mouse given back at once (MoveKeysUp: ReleaseKeys, BotOnError, the bot closing):
+;no button left down, the timer off - and a replay's keeping of a turn over (MwReplay: a replay that threw never clears it)
+MouseWalkLetGo()
+	{
+	global MwWant, MwTurn, MwOff, MwOffAt, MwSpun, MwCam, MwTicking, MwPause, MwReplay ; (sets)
+	mwCrit := A_IsCritical
+	Critical()
+	if (IsObject(MwWant))
+		MwWant.Clear()
+	MwTurn := 0, MwOff := "", MwOffAt := 0, MwSpun := 0, MwCam := 0, MwPause := 0, MwReplay := 0
+	MouseWalkGive()
+	if (MwTicking)
+		SetTimer(MouseWalkTick, 0), MwTicking := 0
+	if (!mwCrit)
+		Critical("Off")
+	}
+
 ;(v2 port, CONVENTIONS.md "Blank start": v1 started every variable blank; v2 leaves it unset and throws on
 ;reading it. The entry script calls this first thing: this file's globals start blank, as in v1)
 MouseSteerBlank()
@@ -913,4 +1557,8 @@ MouseSteerBlank()
 	global MsSaidAt := "", WkArcSentR := "", WkArcMouse := "", MsMiss := "", MsTriedAt := "", MsStandMiss := "", MsStandOff := "", MsStandGot := ""
 	global MsYawWhy := "", MsRaw := "", MsMissWhy := ""
 	global MsStandK := ""
+	;(v2-only - walking with the mouse only: MoveKey)
+	global MwWant := "", MwL := 0, MwR := 0, MwSpun := 0, MwCam := 0, MwX0 := "", MwY0 := "", MwFrom := 0, MwLock := 0, MwLockAt := 0
+	global MwIdleAt := 0, MwTurn := 0, MwTurnFrom := 0, MwTurnDone := 0, MwTurnRest := 0, MwOff := "", MwLoadAt := 0, MwLoadEnd := 0
+	global MwTicking := 0, MwPause := 0, MwOffAt := 0, MwEscAt := 0, MwMenuAt := 0, MwMenuUp := 0, MwReplay := 0
 	}

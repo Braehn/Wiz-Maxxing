@@ -63,7 +63,7 @@ class ErrorLetsGo(unittest.TestCase):
     def test_lets_go_of_keys_button_speed_mouse(self):
         b = self.boe
         self.assertRegex(b.split("\n")[2], r"local v1Keep := V1Thread\(\)")
-        send = b.find('try Send("{Blind}{w up}{a up}{s up}{d up}")')
+        send = b.find('try MoveKeysUp()')
         self.assertGreater(send, 0)
         # (the keys up on their own, first - ReleaseKeys lets go of the right button before them)
         self.assertLess(send, b.find("ReleaseKeys(true)"))
@@ -74,7 +74,7 @@ class ErrorLetsGo(unittest.TestCase):
         # (every step tried on its own - one that throws keeps none of the rest from running)
         for ln in b.split("\n"):
             s = ln.strip()
-            if re.match(r"(ReleaseKeys|SpeedSet|MouseLockRelease|BlockInput|Send|DebugLog)\(", s):
+            if re.match(r"(ReleaseKeys|SpeedSet|MouseLockRelease|BlockInput|Send|DebugLog|MoveKeysUp)\(", s):
                 self.fail("not in a try: " + s)
 
     def test_logs_the_error_and_keeps_its_box(self):

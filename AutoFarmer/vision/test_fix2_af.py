@@ -220,16 +220,17 @@ class KeysOnlyToTheGame(unittest.TestCase):
         self.assertIn('if (!gkoOk && what != "" && (!saidAt || A_TickCount - saidAt > 60000))', g)
 
     def test_each_sender(self):
-        for name, first in (('Respond', 'Send("{r}")'), ('Spam', 'Send("{"'), ('LockMove', 'Send("{"'),
-                            ('Log', 'Send("{Esc}")'), ('CommandWalk', 'Send("{w Down}")'),
+        # (the movement keys through MoveKey - MouseSteer.ahk, walkmouse: still only after the look)
+        for name, first in (('Respond', 'Send("{r}")'), ('Spam', 'Send("{"'), ('LockMove', 'MoveKey(direction, 1, false)'),
+                            ('Log', 'Send("{Esc}")'), ('CommandWalk', 'MoveKey("w", 1, false)'),
                             ('CommandEnter', 'Send("{Blind}{x down}")'), ('CommandPort', 'Send("{/}")')):
             b = fn(name)
             self.assertIn('if (!GameKeysOk())', b, name)
             self.assertLess(b.index('if (!GameKeysOk())'), b.index(first), name)
         mob = fn('mobloop')
-        self.assertLess(mob.index('if (!GameKeysOk("The mob-loop step ('), mob.index('Send("{s down}")'))
+        self.assertLess(mob.index('if (!GameKeysOk("The mob-loop step ('), mob.index('MoveKey("s", 1, false)'))
         self.assertRegex(mob, r's\(5000\)\s*if \(GameInTray\)\s*return\s*if \(!GameKeysOk\(\)\)\s*return\s*'
-                              r'Send\("\{w down\}"\)')
+                              r'MoveKey\("w", 1, false\)')
         self.assertIn('if (loremode == 1 && !GameKeysOk("Lore farming (', fn('LoreLoop'))
         # (the mob loop and lore farming run on each pass out of battle the spellbook's up - a held step tried again)
         out = fn('BattleLoop')
@@ -265,7 +266,7 @@ class KeysOnlyToTheGame(unittest.TestCase):
         self.assertRegex(cn, r'if \(!cnSeen\.Has\(word\)\)\n\t+cnSeen\[word\] := -A_TickCount\n\t+'
                              r'else if \(A_TickCount \+ cnSeen\[word\] > 30000\)\n\t+\{\n\t+cnSeen\[word\] := 2\n')
         self.assertIn('if (cnSeen.Has(word) && cnSeen[word] > 0)', cn)
-        for name, word, key in (('CommandEnter', 'enter', 'Send("{Blind}{x down}")'), ('CommandWalk', 'walk', 'Send("{w Down}")')):
+        for name, word, key in (('CommandEnter', 'enter', 'Send("{Blind}{x down}")'), ('CommandWalk', 'walk', 'MoveKey("w", 1, false)')):
             b = fn(name)
             mark = b.index('\n\t\t\tCommandNew("%s", true)\n' % word)
             self.assertGreater(mark, b.rindex('if (!GameKeysOk())'), name)

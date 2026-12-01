@@ -932,6 +932,10 @@ PotionReplay(route, since := 0)
 	t0 := A_TickCount, ok := true, down := V1Obj()
 	since := since ? since : t0
 	DebugLog("Potions: replaying " route)
+	;(walking with the mouse only - MouseSteer.ahk MouseWalkReplay: a recorded turn key up with no other key held keeps the
+	;right button and the camera's turn for the recording's next key - no short press of both, a step the recording never
+	;had; over before the keys still held are let go)
+	MouseWalkReplay(1)
 	Loop Parse, text, "`n", "`r"
 		{
 		f := StrSplit(A_LoopField, "|")
@@ -974,7 +978,9 @@ PotionReplay(route, since := 0)
 				ok := false
 				break
 				}
-			Send("{Blind}{" name (f[4] = "down" ? " down" : " up") "}")
+			;(through MoveKey - walking with the mouse only (Settings: walkmouse): a movement key's the mouse, as the walker's -
+			;MouseSteer.ahk; X, Space and the rest are keys either way)
+			MoveKey(name, f[4] = "down")
 			down[name] := (f[4] = "down")
 			}
 		else if (f[2] = "click")
@@ -993,6 +999,8 @@ PotionReplay(route, since := 0)
 				ok := false
 				break
 				}
+			;(walking with the mouse only: its buttons let go for the click, pressed again after it - MouseSteer.ahk)
+			MouseWalkPause(1)
 			;(the mouse back where it was afterwards, unless that's done at the end of the run: mousereturn)
 			ownGrab := MouseGrab()
 			;(your mouse locked meanwhile - Settings.ahk MouseLockOn; its clicks too, once the pointer's on the game -
@@ -1012,6 +1020,7 @@ PotionReplay(route, since := 0)
 			if (ownGrab)
 				MouseLetGo()
 			MouseLockOff("route")
+			MouseWalkPause(0)
 			if (!ok)
 				break
 			}
@@ -1032,12 +1041,31 @@ PotionReplay(route, since := 0)
 				}
 			if (!ok)
 				break
+			;(walking with the mouse only - MouseSteer.ahk: its buttons were let go at the loading screen and its timer presses
+			;them again a moment after it (half a second on, you away 1.5 s, the middle of the game looked at) - the recording's
+			;clock goes on once they're down, as the keyboard's key held through it walked as soon as the zone was in. 3 s at most)
+			if (MouseWalkOn() && IsObject(MwWant) && MwWant.Count)
+				{
+				w1 := A_TickCount
+				while (!(MwR && MwOff = "") && A_TickCount - w1 < 3000)
+					{
+					if (!PotionOk(false))
+						{
+						ok := false
+						break
+						}
+					Sleep(20)
+					}
+				if (!ok)
+					break
+				}
 			t0 := V1Sub(A_TickCount, f[1])
 			}
 		}
+	MouseWalkReplay(0)
 	for name, isDown in down
 		if (isDown)
-			Send("{Blind}{" name " up}")
+			MoveKey(name, 0)
 	ReleaseKeys()
 	DebugLog("Potions: route " (ok ? "done" : "stopped"))
 	return ok
@@ -1245,24 +1273,26 @@ PotionNavTo(s)
 	return (nav.x = "" || nav.yaw = "") ? "" : nav
 	}
 
-;W held down / let go (the walker's HoldW only works while walking is on)
+;W held down / let go (the walker's HoldW only works while walking is on) - through MoveKey: walking with the mouse only
+;(Settings: walkmouse), both buttons instead (MouseSteer.ahk)
 PotionHoldW(on)
 	{
 	global KeysDown, HeldW ; (v1 globals it sets)
 	if (on && !HeldW && GameActive() && WalkBotOn())
 		{
 		KeysDown := 1
-		Send("{Blind}{w down}")
+		MoveKey("w", 1)
 		HeldW := 1
 		}
 	else if (!on && HeldW)
 		{
-		Send("{Blind}{w up}")
+		MoveKey("w", 0)
 		HeldW := 0
 		}
 	}
 
-;A turn of h degrees (+ right): A or D held for as long as the walker's TurnRate says
+;A turn of h degrees (+ right): A or D held for as long as the walker's TurnRate says - through MoveKey: walking with the
+;mouse only, the mouse slid as far as they'd turn him (MouseSteer.ahk)
 PotionTurnBy(h)
 	{
 	global KeysDown ; (v1 globals it sets)
@@ -1274,9 +1304,9 @@ PotionTurnBy(h)
 	ms := Round(Abs(h) / (V1Gt(TurnRate, 0) ? TurnRate : 0.15))
 	ms := ms < 30 ? 30 : ms > 800 ? 800 : ms
 	KeysDown := 1
-	Send("{Blind}{" key " down}")
+	MoveKey(key, 1)
 	Sleep(ms)
-	Send("{Blind}{" key " up}")
+	MoveKey(key, 0)
 	}
 
 ;Walks to the potion seller s by the zone's map: steering at the route's aim (a point ahead on it, round walls)
@@ -1387,11 +1417,12 @@ PotionWalkTo(s, since := 0, door := false)
 				}
 			DebugLog("Potions: no closer in 6 s (" Round(d) " away) - backing up and turning")
 			PotionHoldW(0)
+			;(through MoveKey - walking with the mouse only: a turn round, a walk and a turn back, MouseSteer.ahk)
 			if (WalkBotOn())
 				{
-				Send("{Blind}{s down}")
+				MoveKey("s", 1)
 				Sleep(700)
-				Send("{Blind}{s up}")
+				MoveKey("s", 0)
 				}
 			PotionTurnBy(Mod(unstuck, 2) ? 90 : -90)
 			if (!PotionOk(true, since))
@@ -1850,6 +1881,8 @@ PotionCloseShop(since := 0, known := "")
 			return true
 			}
 		DebugLog("Potions: no shop's window seen - Escape")
+		;(walking with the mouse only: the game's menu looked for before it presses again - MouseSteer.ahk MouseWalkEscaped)
+		MouseWalkEscaped()
 		Send("{Blind}{Escape}")
 		Critical("Off")
 		Sleep(800)

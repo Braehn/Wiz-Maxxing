@@ -129,7 +129,7 @@ class PotionReplayYields(unittest.TestCase):
         self.assertIn("if (!PotionOk(true, since))", self.f)
 
     def test_right_before_each_key(self):
-        send = self.f.index('Send("{Blind}{" name (f[4] = "down" ? " down" : " up") "}")')
+        send = self.f.index('MoveKey(name, f[4] = "down")')
         self.assertIn("if (!PotionOk(true, since))", self.f[max(0, send - 250):send])
 
     def test_click_at_the_spot_after_the_checks(self):

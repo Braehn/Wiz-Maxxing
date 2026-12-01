@@ -1704,7 +1704,11 @@ WalkStep()
 		&& ((arcOk = 1 && Abs(steer) <= 150) || (arcOk = "" && Abs(steer) <= 100)) && MouseSteerWhyNot(false) = ""
 	walkTurn := msWalk || (WkNavUse && steer = h && SpeedNow <= 5 && Abs(steer) <= SpotTurnMem
 		&& ((arcOk = 1 && !WkArcMouse) || (arcOk = "" && Abs(steer) <= ArcBlind)))
-	if (Abs(steer) > TurnInPlace && WkSpins < 3 && !escaping && !walkTurn)
+	;(walking with the mouse only - MouseSteer.ahk: a turn on the spot ends in a short press of both buttons, a step - not
+	;while the wait below holds him for a mob's reach or sight on the arrow's straight way (its 20 s): turned once it's over)
+	wmWait := MouseWalkOn() && !(WkNavUse && WkNavRouted) && !WkNavByArrow && WkNavOk && IsObject(WkNavObj) && WkNavObj.blindahead != ""
+		&& WkNavObj.blindin = "" && (!WkBlindAt || WkBlindMob != WkNavObj.blindahead || A_TickCount - WkBlindAt < 20000)
+	if (Abs(steer) > TurnInPlace && WkSpins < 3 && !escaping && !walkTurn && !wmWait)
 		{
 		WkSpins += 1
 		HoldW(0)
@@ -1792,6 +1796,19 @@ WalkStep()
 	mvState := WalkMoveState()
 	if (mvState = 2)
 		WkStill := 0
+	;(walking with the mouse only - MouseSteer.ahk: W held, but the mouse held back - MwOff: a window under the press point, you
+	;at the keyboard or mouse, the game's menu... - he isn't walking, so he isn't stuck: no Unstick, no Commons. Held back 15 s
+	;for anything but a loading screen: said where you see it - gone once it presses again (MwOff blank: pressed, or every key
+	;let go - ReleaseKeys), or the setting's off; not with W let go a moment while it's still held back (a turn that didn't
+	;turn him: NavTurn), which would show it again at the next step)
+	if (HeldW && MwOff != "" && MouseWalkOn())
+		{
+		WkBestTime := A_TickCount, WkLastRead := A_TickCount, WkStill := 0, WkSnapPrev := ""
+		if (MwOff != "a loading screen" && MwOffAt && A_TickCount - MwOffAt > 15000)
+			WalkNotify("mousewalk", "Walking with the mouse held back", "The wizard isn't walking: " MwOff " - the mouse can't be pressed on the game. The bot walks on by itself once it can (or untick Settings > Walking > Walk with the mouse only).")
+		}
+	else if (MwOff = "" || !MouseWalkOn())
+		WalkNotifyClose("mousewalk")
 	;(going to and fro a third time in a minute: stuck now - WalkFroNote; this step's only - getting out of a mob's reach puts the
 	;stuck watch off, as the blind wait above does)
 	froStuck := WkFroStuck && !escaping, WkFroStuck := 0
@@ -4189,6 +4206,8 @@ WalkClick(x, y)
 	MsWinAt := 0
 	if (!WalkMayPress())
 		return
+	;(walking with the mouse only - MouseSteer.ahk MoveKey: its buttons let go for the click, pressed again after it)
+	MouseWalkPause(1)
 	;(the mouse back where it was afterwards, in AutoFarmer: mousereturn)
 	ownGrab := V1IsFunc("MouseGrab") ? %"MouseGrab"%.Call() : false
 	;(your mouse locked meanwhile, in AutoFarmer - Settings.ahk MouseLockOn: the Spiral Map's Go To World, ACCEPT...)
@@ -4206,9 +4225,11 @@ WalkClick(x, y)
 		%"MouseLetGo"%.Call()
 	if (V1IsFunc("MouseLockOff"))
 		%"MouseLockOff"%.Call("walker")
+	MouseWalkPause(0)
 	}
 
-;One key press (down, 80 ms, up), only while walking is on, the bot on (F6) and Wizard101 has focus
+;One key press (down, 80 ms, up), only while walking is on, the bot on (F6) and Wizard101 has focus - through MoveKey
+;(MouseSteer.ahk: X, Space, Escape, the teleport keys are keys either way)
 PressKey(key)
 	{
 	global MsWinAt ; (v1 globals it sets)
@@ -4217,11 +4238,15 @@ PressKey(key)
 	MsWinAt := 0
 	if (WalkMayPress())
 		{
+		;(Escape may open the game's own menu - walking with the mouse only looks for it before pressing again, its buttons let
+		;go first: MouseSteer.ahk MouseWalkEscaped)
+		if (key = "Escape")
+			MouseWalkEscaped()
 		;(held a moment: the game reads its keys once a frame and misses a bare tap - 2026-11-14 the Ctrl+O tap 6 times of 6,
 		;and an X at the Icy Wall's open prompt, 17:33:30)
-		Send("{Blind}{" key " down}")
+		MoveKey(key, 1)
 		Sleep(80)
-		Send("{Blind}{" key " up}")
+		MoveKey(key, 0)
 		}
 	Critical("Off")
 	}
@@ -4299,8 +4324,9 @@ WalkerRefocusWatch()
 
 ;Holds A (goal to the left) or D (goal to the right) long enough to turn h degrees. Steering by the game's
 ;memory (its heading agreed with the arrow's): held until the wizard's own facing, re-read as it turns, has
-;turned that far (NavTurn) - else for as long as TurnRate says
-Turn(h)
+;turned that far (NavTurn) - else for as long as TurnRate says. viaNav false: not by NavTurn (NavTurn's own, walking
+;with the mouse only - A/D held through MoveKey, MouseSteer.ahk: the mouse slid as far as they'd turn him)
+Turn(h, viaNav := true)
 	{
 	global MsStandGot, WkTurnAt, KeysDown, WkNavSign ; (v1 globals it sets)
 	;(a game sped up more than 5 times turns too far in the shortest key press: turns at normal speed)
@@ -4327,7 +4353,7 @@ Turn(h)
 				}
 			}
 		}
-	if (WkNavUse && NavTurn(h))
+	if (viaNav && WkNavUse && NavTurn(h))
 		return
 	Critical()
 	if (!WalkMayPress())
@@ -4343,11 +4369,11 @@ Turn(h)
 	;since: a turn froze by a battle starting - the wizard's facing before and after this turn checks it: see the end)
 	yaw0 := (WkNavOk && (!WkNavChecked || !WkNavTrusted) && IsObject(WkNavObj) && V1IsFunc("NavRead")) ? WkNavObj.yaw : ""
 	KeysDown := 1
-	Send("{Blind}{" key " down}")
+	MoveKey(key, 1)
 	Critical("Off")
 	tnDown := A_TickCount
 	tnHeld := HoldFor(ms)
-	Send("{Blind}{" key " up}")
+	MoveKey(key, 0)
 	WkTurnAt := A_TickCount
 	;(only the key held alone, its whole time, checks the sign: not one let go early - F6, the game behind, you - nor one you
 	;touched the keys or mouse over: your turn isn't the key's, and a sign turned round on it is saved. Your input as it is
@@ -4513,11 +4539,12 @@ BackUp(ms)
 		Critical("Off")
 		return false
 		}
+	;(walking with the mouse only - MoveKey, MouseSteer.ahk: S is a turn round, a walk and a turn back by the mouse)
 	KeysDown := 1
-	Send("{Blind}{s down}")
+	MoveKey("s", 1)
 	Critical("Off")
 	HoldFor(Round(ms / SpeedNow))
-	Send("{Blind}{s up}")
+	MoveKey("s", 0)
 	WkTurnAt := A_TickCount
 	;(the bot off meanwhile - F6: false, so what was to come after it (a turn, a walk along) doesn't)
 	if (!WalkBotOn())
@@ -4555,10 +4582,10 @@ NavTurnOrKeys(h)
 		return
 		}
 	KeysDown := 1
-	Send("{Blind}{" key " down}")
+	MoveKey(key, 1)
 	Critical("Off")
 	HoldFor(ms)
-	Send("{Blind}{" key " up}")
+	MoveKey(key, 0)
 	WkTurnAt := A_TickCount
 	}
 
@@ -4612,16 +4639,18 @@ HoldW(on, noSpeed := false)
 		}
 	Critical()
 	;(asked again in here: F6 between the look above and Critical let go of the keys - no W down after it, nor the speed key)
+	;(walking with the mouse only - MoveKey, MouseSteer.ahk: both buttons held instead; W held all the same when the mouse
+	;can't be taken a moment - it's pressed once it can)
 	if (on && !HeldW && WalkMayPress())
 		{
 		KeysDown := 1
-		Send("{Blind}{w down}")
+		MoveKey("w", 1)
 		HeldW := 1, WkWalkFrom := A_TickCount
 		WalkMetW(1)
 		}
 	else if (!on && HeldW)
 		{
-		Send("{Blind}{w up}")
+		MoveKey("w", 0)
 		HeldW := 0
 		WalkMetW(0)
 		}
@@ -4640,7 +4669,8 @@ ReleaseKeys(keepSpeed := false)
 	;(the right button too, if a mouse turn held it - MouseSteer.ahk)
 	if (MsHeld)
 		MouseSteerButton(0)
-	Send("{Blind}{w up}{a up}{s up}{d up}")
+	;(W/A/S/D up - and walking with the mouse only, its buttons: MouseSteer.ahk MoveKeysUp)
+	MoveKeysUp()
 	if (HeldW)
 		WalkMetW(0)
 	HeldW := 0, KeysDown := 0
@@ -6468,6 +6498,8 @@ WalkCloseGameMenu(needWalking := true, &seen := "", since := 0)
 			WalkLog("the game's menu left to you (the bot is off, Wizard101 isn't in front or you've taken over)")
 			return 2
 			}
+		;(walking with the mouse only: the menu looked for again before it presses - MouseSteer.ahk MouseWalkEscaped)
+		MouseWalkEscaped()
 		Send("{Blind}{Escape}")
 		Critical("Off")
 		Sleep(800)
@@ -6595,11 +6627,14 @@ WalkNotify(kind, title, text, withKeep := false)
 	TrayTip(title ": " SubStr(text, 1, 200), "Wizard101 bot needs you", 2)
 	}
 
-;How important a notice is: stuck > collect, a blocked way (AutoFarmer's Puzzle.ahk) > no arrow > waiting at a goal
+;How important a notice is: stuck > collect, a blocked way (AutoFarmer's Puzzle.ahk) > walking with the mouse held back >
+;no arrow > waiting at a goal
 WalkNoteRank(kind)
 	{
 	;(a knockout stop 3.5: over a collect, a blocked way, no arrow or a wait - under stuck or a shop left open, which can follow it)
-	return (kind = "stuck" || kind = "shop") ? 4 : kind = "ko" ? 3.5 : (kind = "collect" || kind = "puzzle") ? 3 : kind = "arrow" ? 2 : 1
+	;(walking with the mouse held back 2.5 - WalkStep, MouseSteer.ahk: why he can't walk at all, over no arrow or a wait)
+	return (kind = "stuck" || kind = "shop") ? 4 : kind = "ko" ? 3.5 : (kind = "collect" || kind = "puzzle") ? 3 : kind = "mousewalk" ? 2.5
+		: kind = "arrow" ? 2 : 1
 	}
 
 ;The quest's page on Wizard101 Central (search: its search, which lands on the page when one has exactly that name - and finds the
@@ -7858,6 +7893,28 @@ NavTurn(h)
 	first := %"NavRead"%.Call(120)
 	if (!IsObject(first) || first.yaw = "")
 		return false
+	;(walking with the mouse only - Settings: walkmouse, MouseSteer.ahk MoveKey: no key held while the facing's read back -
+	;standing, the mouse turns only the camera till the keys are up. Turn's own way: the mouse's turn read back by the game's
+	;memory (MouseTurnAny), else the mouse slid as far as A/D would turn him, the heading's sign checked after it as A/D's is)
+	;(and the keys' "not turning" below, by a look after it: a turn of 10 or more that left his facing within 2 degrees - not
+	;one you touched the keys or mouse over - the game's own menu may be up (an Escape of the bot's opened it, its look missed
+	;it): W let go, the game to 1x, the menu closed. A long one isn't walking without getting closer, as below)
+	if (MouseWalkOn())
+		{
+		wmFrom := A_TickCount
+		Turn(h, false)
+		wmNav := %"NavRead"%.Call(120)
+		if (Walking && WalkBotOn() && Abs(h) >= 10 && IsObject(wmNav) && wmNav.yaw != ""
+			&& Abs(WkNavSign * ArrowWrap((wmNav.yaw - first.yaw) * 57.29578)) < 2 && !MouseSteerYours(wmFrom))
+			{
+			MouseSteerNote("walking with the mouse: a turn didn't change the wizard's facing - the game's menu up? W let go, the menu looked for")
+			HoldW(0), SpeedSet(0, "the game's menu up?")
+			WalkCloseGameMenu()
+			}
+		if (A_TickCount - wmFrom > 1500)
+			WkBestTime := A_TickCount, WkLastRead := A_TickCount
+		return true
+		}
 	Critical()
 	if (!WalkMayPress())
 		{
@@ -7866,7 +7923,7 @@ NavTurn(h)
 		}
 	key := h < 0 ? "a" : "d"
 	KeysDown := 1
-	Send("{Blind}{" key " down}")
+	MoveKey(key, 1)
 	Critical("Off")
 	downAt := A_TickCount, lookAt := A_TickCount, prevYaw := first.yaw, turned := 0, looks := 0, ending := ""
 	;(the turn rate's measure - its slope: the first look that saw him turning to the last, each at its read's middle - not from the
@@ -7941,7 +7998,7 @@ NavTurn(h)
 			break
 			}
 		}
-	Send("{Blind}{" key " up}")
+	MoveKey(key, 0)
 	WkTurnAt := A_TickCount
 	took := A_TickCount - downAt
 	;(a wrong way, no turn or a turn the way it said with you at the keys or mouse since the key went down - between the last

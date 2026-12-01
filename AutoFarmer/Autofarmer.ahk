@@ -353,8 +353,9 @@ BotOnError(e, mode := "")
 	try beWhat .= " - " e.File " line " e.Line
 	try DebugLog("An error in the script: " beWhat (mode != "" ? " [" mode "]" : "") " - the walking keys, the right mouse button and the game's speed let go")
 	;(W/A/S/D up first, on their own - ReleaseKeys lets go of the right button before them: one that throws there keeps
-	;them up all the same; then the right button, then ReleaseKeys for HeldW / KeysDown - the speed after, forced)
-	try Send("{Blind}{w up}{a up}{s up}{d up}")
+	;them up all the same - and walking with the mouse only, its buttons (MouseSteer.ahk MoveKeysUp); then the right button,
+	;then ReleaseKeys for HeldW / KeysDown - the speed after, forced)
+	try MoveKeysUp()
 	try
 		{
 		if (MsHeld)
@@ -3387,11 +3388,12 @@ LockMove(&direction)
 	;(only to Wizard101 in front, the bot on and you not playing - GameKeysOk)
 	if (!GameKeysOk())
 		return
-	Send("{" direction " down}")
+	;(the movement key through MoveKey - walking with the mouse only (Settings: walkmouse): the mouse instead, MouseSteer.ahk)
+	MoveKey(direction, 1, false)
 	s(50)
 	Send("{Shift down}")
 	s(50)
-	Send("{" direction " up}")
+	MoveKey(direction, 0, false)
 	s(50)
 	Send("{Shift up}")
 	}
@@ -3401,6 +3403,9 @@ Log()
 	;(only to Wizard101 in front, the bot on and you not playing - GameKeysOk: its Esc went to whatever window was in front)
 	if (!GameKeysOk())
 		return
+	;(walking with the mouse only: the game's menu this opens looked for before the walk presses again - MouseSteer.ahk
+	;MouseWalkEscaped)
+	MouseWalkEscaped()
 	Send("{Esc}")
 	s(1000)
 	UpdateGameRect()
@@ -3958,9 +3963,10 @@ CommandWalk()
 			if (!GameKeysOk())
 				return false
 			CommandNew("walk", true)
-			Send("{w Down}")
+			;(W through MoveKey - walking with the mouse only: both buttons, MouseSteer.ahk)
+			MoveKey("w", 1, false)
 			Sleep(2000)
-			Send("{w Up}")
+			MoveKey("w", 0, false)
 			Sleep(Ten)
 			return true
 			} else if (Errorlevel == 1)
@@ -6964,9 +6970,11 @@ if (loopmode == 1 && !BattlesOnlyNo("mob-loop step (" HkText("loop") ")"))
 	;Held: said, and tried again on the next pass with the spellbook up)
 	if (!GameKeysOk("The mob-loop step (" HkText("loop") ")"))
 		return
-	Send("{s down}")
+	;(S and W through MoveKey - walking with the mouse only (Settings: walkmouse): S a turn round, a walk and a turn back,
+	;W both buttons - MouseSteer.ahk)
+	MoveKey("s", 1, false)
 	s(1000)
-	Send("{s up}")
+	MoveKey("s", 0, false)
 	;(the backpack full and not sold - held for a dungeon's drops, quick sell failed or waiting: QuickSell.ahk's last look
 	;after the battle, by the game's memory. resources\full.png never existed - that search never found anything)
 	if (QsStillFull())
@@ -6986,9 +6994,9 @@ if (loopmode == 1 && !BattlesOnlyNo("mob-loop step (" HkText("loop") ")"))
 	;its 'w' typed into the page - GameKeysOk)
 	if (!GameKeysOk())
 		return
-	Send("{w down}")
+	MoveKey("w", 1, false)
 	s(1000)
-	Send("{w up}")
+	MoveKey("w", 0, false)
 	}
 return
 }

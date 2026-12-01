@@ -342,7 +342,7 @@ class TrayWiring(unittest.TestCase):
             self.assertEqual(b.count('Click()'), 1, name)
         mob = self.fn(self.af, 'mobloop')
         self.assertRegex(mob, r'^global\n+if \(GameInTray\)\n\treturn\n')
-        self.assertRegex(mob, r's\(5000\)\s*if \(GameInTray\)\s*return\s*(?:if \(!GameKeysOk\(\)\)\s*return\s*)?Send\("\{w down\}"\)')
+        self.assertRegex(mob, r's\(5000\)\s*if \(GameInTray\)\s*return\s*(?:if \(!GameKeysOk\(\)\)\s*return\s*)?MoveKey\("w", 1, false\)')
         lore = re.search(r'(?ms)^LoreLoop\(\)\n\t\{[^\n]*\n(.*?)^\t\}', self.af)
         self.assertIsNotNone(lore)
         self.assertRegex(lore.group(1), r'^\tglobal\n\tlocal _direction\s*\n+\tif \(GameInTray\)\n\t\treturn\n')
@@ -390,12 +390,13 @@ class TrayWiring(unittest.TestCase):
                          r'g := PotionGlobes\(\)\s*if \(GameInTray\)\s*return false\s*Send\("\{Blind\}\{PgDn\}"\)')
         # (a recorded route's keys and clicks: the route stops, the mouse given back first)
         rep = self.fn(pot, 'PotionReplay')
-        self.assertRegex(rep, r'if \(GameInTray\)\s*\{\s*ok := false\s*break\s*\}\s*Send\("\{Blind\}\{" name ')
+        # (the key through MoveKey - MouseSteer.ahk, walking with the mouse only)
+        self.assertRegex(rep, r'if \(GameInTray\)\s*\{\s*ok := false\s*break\s*\}\s*MoveKey\(name, ')
         self.assertIn('if (GameInTray || !PotionNoCrowns(x, y))', rep)
         # (after the hover: PotionClickFine - the game in front, the run fine to carry on, the mouse still on the spot, the
         # game's window under it - then the click AT x, y)
         self.assertRegex(rep, r'Sleep\(120\)\s*if \(GameInTray \|\| !PotionClickFine\(x, y, since, [^\n]*\)\)\s*ok := false\s*else\s*Click\(x, y\)\s*if \(ownGrab\)\s*'
-                              r'MouseLetGo\(\)\s*MouseLockOff\("route"\)\s*if \(!ok\)\s*break')
+                              r'MouseLetGo\(\)\s*MouseLockOff\("route"\)\s*MouseWalkPause\(0\)\s*if \(!ok\)\s*break')
         self.assertEqual(rep.count('Click('), 1)
         # (a hide in the drink's wait: no "none left" booked, no run - whether one was drunk isn't known. Between the hide
         # check and "none left" booked: only the game's own count saying there are potions - then no run either)
