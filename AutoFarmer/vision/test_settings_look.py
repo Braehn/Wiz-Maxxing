@@ -410,6 +410,31 @@ class SettingsLook(Source):
                 self.assertTrue(rows, '%s: an empty page (simple view: %s)' % (h['page'], simple))
         self.assertEqual(self.entries[0]['key'], '-', 'CfgList starts with a setting before any page')
 
+    def test_actions(self):
+        """Discord alerts..., Party... and Wizard101 login... in the window (the user asked, 2026-11-30): action rows -
+        no def or value (never in PlayerStats.txt, a settings file, CfgCtls), a button CfgAction answers for each, shown
+        in both views; the Alerts one under alertson, the Party one first on its page, the Login page its own"""
+        acts = [e for e in self.entries if e.get('kind') == 'action']
+        self.assertEqual([e['key'] for e in acts], ['alertsetup', 'loginsetup', 'partysetup'])
+        for e in acts:
+            self.assertNotIn('def', e)
+            self.assertTrue(e.get('button') and e.get('help') and e.get('label'), e['key'])
+            self.assertIn(e['key'], self.simple_keys)
+            self.assertRegex(self.funcs['CfgAction'], r'key = "%s"' % e['key'])
+        for simple in (False, True):
+            rows = dict((h['page'], [r['s']['key'] for r in rs])
+                        for h, rs in pages(view_list(self.entries, simple, self.simple_keys)))
+            self.assertEqual(rows['Login'], ['loginsetup'])
+            self.assertEqual(rows['Party'][0], 'partysetup')
+            al = rows['Alerts']
+            self.assertEqual(al[al.index('alertson') + 1], 'alertsetup')
+        # (CfgShow: a button drawn as the others, its click CfgAction; not one of Save's settings)
+        self.has(self.show, 'else if (cfgS.kind = "action")', 'cfgC.OnNotify(-12, CfgDrawButton)',
+                 'cfgC.OnEvent("Click", CfgAction.Bind(cfgS.key))')
+        self.assertRegex(self.show, r'if \(cfgS\.kind != "action"\)\s*CfgCtls\[cfgS\.key\] := cfgC\.Hwnd')
+        self.assertRegex(self.funcs['CfgAction'], r'^\s*local v1Keep := V1Thread\(\)')
+        self.assertIn('Cfg.Opt("+OwnDialogs")', self.funcs['CfgAction'])
+
     def test_hidden_for_now(self):
         """trainspells and spellquests (not built yet) out of the window for now (the user asked, 2026-11-30): still
         in CfgList - their defaults, PlayerStats.txt, Training.ahk -, in neither view; the New spells page keeps deckadd"""

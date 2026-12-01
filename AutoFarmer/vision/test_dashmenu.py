@@ -281,8 +281,9 @@ class DashMenuBar(unittest.TestCase):
             'bot': ['Bot on/off', 'Walking on/off', '-', 'Play for me', 'Wait for me', 'Bring Wizard101 to the front',
                     '-', 'Show Wizard101'],
             'view': ['Map', 'Simple view', '-', 'Log colours...', 'Pause log', 'Clear log', '-', 'Overlay'],
-            'set': ['Settings...', '-', "Put the bot's window in the tray", 'Put Wizard101 in the tray', '-',
-                    'Discord alerts...', 'Party...', 'Wizard101 login...'],
+            # (Discord alerts..., Party... and Wizard101 login...: in the Settings window since 2026-11-30 - the user asked;
+            # test_each_does_what_its_button_or_tray_item_did checks its buttons)
+            'set': ['Settings...', '-', "Put the bot's window in the tray", 'Put Wizard101 in the tray'],
             'help': ['Check for updates', 'Report a bug...', 'Read me', '-', 'About']}
         got = {k: ['-' if it is None else lead(it[0]) for it in its] for k, its in self.menus.items()}
         self.assertEqual(got, want)
@@ -316,7 +317,8 @@ class DashMenuBar(unittest.TestCase):
                 self.assertIsNotNone(m, '%s: %s' % (it[0], it[1]))
                 self.assertEqual(m.group(1), tops[key], it[0])
                 self.assertNotIn(re.match(r'\w+', m.group(2)).group(0), tray, it[0])
-        self.assertEqual(n, 27)
+        # (24: Discord alerts..., Party... and Wizard101 login... went into the Settings window, 2026-11-30)
+        self.assertEqual(n, 24)
         for t in tray:
             self.assertIsNone(re.search(r'(?<![\w"])%s\b' % t, self.dash), t)
         self.assertNotIn('TrayPicked', self.dash)
@@ -340,9 +342,6 @@ class DashMenuBar(unittest.TestCase):
                 ('view', 'Map', 'DashMapToggle', 'MenuMap'),
                 ('view', 'Overlay', 'OverlayToggle', 'MenuOverlay'),
                 ('set', 'Settings...', 'CfgShow', 'MenuSettings'),
-                ('set', 'Discord alerts...', 'AlertSetup', 'MenuAlerts'),
-                ('set', 'Party...', 'PartySetup', 'MenuParty'),
-                ('set', 'Wizard101 login...', 'ReconnectSetLogin', 'MenuLogin'),
                 ('help', 'Check for updates', 'UpdCheckNow', 'MenuUpdates'),
                 ('help', 'Report a bug...', 'BugShow', 'MenuBug'),
                 ('file', 'Exit', 'ExitApp', 'MenuExit')]
@@ -351,6 +350,17 @@ class DashMenuBar(unittest.TestCase):
             if h != core:
                 self.assertRegex(self.fn(self.dash, h), r'(?<![\w."])%s(\.Call)?\(' % core, text)
             self.assertRegex(self.fn(self.af, tray), r'(?<![\w."])%s\(' % core, tray)
+        # (Discord alerts..., Party..., Wizard101 login...: the Settings window's buttons - Settings.ahk CfgAction - reach
+        # the tray items' calls; none is in the dashboard's menu any more, nor its handler)
+        cfg_action = self.fn(self.cfg, 'CfgAction')
+        for key, core, tray in (('alertsetup', 'AlertSetup', 'MenuAlerts'), ('partysetup', 'PartySetup', 'MenuParty'),
+                                ('loginsetup', 'ReconnectSetLogin', 'MenuLogin')):
+            self.assertRegex(cfg_action, r'key = "%s"[^\n]*\)\s*\{\s*(?:;[^\n]*\s*)?(?:if \(V1IsFunc\("%s"\)\)\s*)?(?:try )?%s\.Call\(\)'
+                             % (key, core, core), key)
+            self.assertRegex(self.fn(self.af, tray), r'(?<![\w."])%s\(' % core, tray)
+        for gone in ('DashMenuAlerts', 'DashMenuParty', 'DashMenuLogin', '"Discord alerts..."', '"Party..."',
+                     '"Wizard101 login..."'):
+            self.assertNotIn(gone, self.dash)
         # (Show Wizard101: the user's own pick - shown and brought to the front, as the tray's: user true)
         self.assertRegex(self.fn(self.dash, self.handler('bot', 'Show Wizard101')), r'GameTrayShow\.Call\(true, "')
         self.assertIn('GameTrayShow(true, ', self.fn(self.af, 'MenuGameShow'))

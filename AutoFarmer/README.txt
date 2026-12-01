@@ -1079,8 +1079,10 @@ Statistic mode's key while the bot is on).
 	  Overlay (the overlay over the game on/off).
 	- Settings: Settings... (the Settings window), Put the bot's window in
 	  the tray and Put Wizard101 in the tray (each switched and saved at
-	  once, as the Settings window's Save does it - see below), Discord
-	  alerts..., Party... and Wizard101 login... (as the tray menu's).
+	  once, as the Settings window's Save does it - see below). Discord
+	  alerts..., Party... and Wizard101 login... are in the Settings window
+	  (since 2026-11-30): a Set up... button on its Alerts and Party pages,
+	  Set... on its Login page - each opens what the tray menu's does.
 	- Help: Check for updates ("Checking..." and greyed for 10 s after a
 	  click), Report a bug..., Read me (this file, in Notepad), About (the
 	  version, and the name of the folder AutoFarmer is in).
@@ -1102,7 +1104,7 @@ inside, for the menu bar). A pick is yours, as a tray menu pick is: what it
 opens may take the focus - the menu bar itself never does. While one of its
 menus is open (or Alt has the bar lit) the bot waits, as with the tray menu:
 pick an item or press Esc and it goes on - for an item that opens a box
-(About, Save / Load settings, Discord alerts..., Wizard101 login...), once
+(About, Save / Load settings), once
 you close that box. debug.log: "Menu: Bot > Play for me picked" for each
 pick (an item's key left out), and for a tray setting switched there "Menu:
 traybot 0 -> 1".

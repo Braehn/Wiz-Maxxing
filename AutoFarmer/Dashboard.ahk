@@ -1121,16 +1121,12 @@ DashMenuMake()
 		dmView.Add("Clear log", DashMenuRun.Bind("View", DashClearLog))
 		dmView.Add()
 		dmView.Add("Overlay" DashMenuKey("overlay"), DashMenuRun.Bind("View", DashMenuOverlay))
-		;(Settings: 1 Settings..., 3 Put the bot's window in the tray, 4 Put Wizard101 in the tray, 6 Discord alerts...,
-		;7 Party..., 8 Wizard101 login...)
+		;(Settings: 1 Settings..., 3 Put the bot's window in the tray, 4 Put Wizard101 in the tray. Discord alerts...,
+		;Party... and Wizard101 login... are in the Settings window - its Alerts, Party and Login pages - since 2026-11-30)
 		dmSet.Add("Settings...", DashMenuRun.Bind("Settings", DashSettingsButton))
 		dmSet.Add()
 		dmSet.Add("Put the bot's window in the tray", DashMenuRun.Bind("Settings", DashMenuTraySet.Bind("traybot")))
 		dmSet.Add("Put Wizard101 in the tray", DashMenuRun.Bind("Settings", DashMenuTraySet.Bind("traygame")))
-		dmSet.Add()
-		dmSet.Add("Discord alerts...", DashMenuRun.Bind("Settings", DashMenuAlerts))
-		dmSet.Add("Party...", DashMenuRun.Bind("Settings", DashMenuParty))
-		dmSet.Add("Wizard101 login...", DashMenuRun.Bind("Settings", DashMenuLogin))
 		;(Help: 1 Check for updates, 2 Report a bug..., 3 Read me, 5 About)
 		dmHelp.Add("Check for updates", DashMenuRun.Bind("Help", DashUpdButton))
 		dmHelp.Add("Report a bug...", DashMenuRun.Bind("Help", DashBugButton))
@@ -1338,37 +1334,6 @@ DashMenuTraySet(key)
 	if (!CfgApply.Call(Map(key, tsWas ? 0 : 1), "Menu"))
 		TrayTip("Couldn't save that setting - PlayerStats.txt couldn't be written.", "Wizard101 bot", 2)
 	DashMenuTicks()
-	}
-
-;Settings > Discord alerts... / Wizard101 login...: what the tray menu's items open (Alerts.ahk AlertSetup, Reconnect.ahk
-;ReconnectSetLogin) - their boxes the dashboard's, in front of it (the tray's are kept in front of the game:
-;Autofarmer.ahk DialogsInFront)
-DashMenuAlerts()
-	{
-	Dash.Opt("+OwnDialogs")
-	if (V1IsFunc("AlertSetup"))
-		AlertSetup.Call()
-	}
-
-DashMenuLogin()
-	{
-	Dash.Opt("+OwnDialogs")
-	if (V1IsFunc("ReconnectSetLogin"))
-		ReconnectSetLogin.Call()
-	}
-
-;Settings > Party...: the party window, as the tray menu's item opens it (Party.ahk PartySetup - an error opening it
-;logged and said in a tray tip, not a box: PartyWinFailed)
-DashMenuParty()
-	{
-	if (!V1IsFunc("PartySetup"))
-		return
-	try PartySetup.Call()
-	catch Any as pmErr
-		{
-		if (V1IsFunc("PartyWinFailed"))
-			PartyWinFailed.Call(pmErr)
-		}
 	}
 
 ;Help > Read me: README.txt (in this folder, AutoFarmer) in Notepad - else a box saying why not

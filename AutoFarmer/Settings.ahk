@@ -55,8 +55,10 @@ CfgTried()
 
 ;Every setting in the window, in order: {key, label, kind: "check" (on/off), "num" (lo to hi) or "pick" (picks:
 ;1, 2, ...), def: its default, help}. {key: "-"} is a heading - a page of the window: page its name in the list,
-;sub what it's about (else ""), icon its icon (a character of Windows' Segoe MDL2 Assets font); {key: "|"} is left out. LoadStats
-;(KillCalc.ahk) takes the defaults from here too, for a PlayerStats.txt without the line
+;sub what it's about (else ""), icon its icon (a character of Windows' Segoe MDL2 Assets font); {key: "|"} is left out.
+;kind: "action" is no setting but a button that opens a window (button: its words - CfgAction): no def, no value, never
+;in PlayerStats.txt or a settings file. LoadStats (KillCalc.ahk) takes the defaults from here too, for a PlayerStats.txt
+;without the line
 CfgList()
 	{
 	static list := ""
@@ -79,7 +81,7 @@ CfgList()
 	list.Push(V1Obj({key: "traygame", label: "Put Wizard101 in the tray", kind: "check", def: 0
 		, help: "On: Alt+F4 in Wizard101, its own X and - windowed - its minimise button hide it in the tray instead: the game keeps running, and the bot is off meanwhile (on again once it's back, if it was on). The tray menu's Show Wizard101 brings it back - so do switching this off and the bot closing or starting. Not with two game windows open or during a reconnect. The taskbar's Close window, the game's own Quit and Task Manager still close it. Off: as ever."}))
 	list.Push(V1Obj({key: "hungload", label: "Restart Wizard101 stuck on a loading screen (minutes, 0 = never)", kind: "num", lo: 0, hi: 120, def: 5
-		, help: "A zone change that never finishes - the game's log says it began this long ago and has written nothing but its memory notes for 3 minutes, and neither the spellbook nor a battle round has shown since: asks (yes in 60 s if nobody answers), closes Wizard101 and starts it again, logging in with the saved login (tray menu: Set Wizard101 login...). Needs Auto-reconnect on. 2026-10-23: a defeat's trip back hung 69 minutes."}))
+		, help: "A zone change that never finishes - the game's log says it began this long ago and has written nothing but its memory notes for 3 minutes, and neither the spellbook nor a battle round has shown since: asks (yes in 60 s if nobody answers), closes Wizard101 and starts it again, logging in with the saved login (the Login page, or the tray menu's Set Wizard101 login...). Needs Auto-reconnect on. 2026-10-23: a defeat's trip back hung 69 minutes."}))
 	list.Push(V1Obj({key: "mousereturn", label: "Put the mouse back afterwards", kind: "check", def: 1
 		, help: "When the bot takes the mouse - a battle round, a click out of battle - it goes back to where it was once the bot's done (not if you've used the mouse or keys meanwhile). Off: it's left in the middle of the game."}))
 	list.Push(V1Obj({key: "mousespeed", label: "Mouse speed (0 = jump there)", kind: "num", lo: 0, hi: 100, def: 1
@@ -238,10 +240,17 @@ CfgList()
 	list.Push(V1Obj({key: "logmirror", label: "Copy the log to OneDrive (help from another PC)", kind: "check", def: 0
 		, help: "debug.log is also written to your OneDrive folder (Wiz-Maxxing logs\<this PC's name>), with a picture of the game every 2 minutes and at each alert (the newest 15) - OneDrive syncs it to your other PCs, so the bot can be followed from there. Nothing else is sent anywhere."}))
 	list.Push(V1Obj({key: "alertson", label: "Discord alerts when the wizard needs you", kind: "check", def: 1
-		, help: "Stuck, out of potions or mana, logged out, a quest that needs you...: a message to your Discord channel - once its webhook is set (tray menu: Discord alerts...). The same alert at most once in 10 minutes."}))
+		, help: "Stuck, out of potions or mana, logged out, a quest that needs you...: a message to your Discord channel - once its webhook is set (Set up... under this, or the tray menu's Discord alerts...). The same alert at most once in 10 minutes."}))
+	list.Push(V1Obj({key: "alertsetup", label: "...where they go: your Discord channel's webhook", kind: "action", button: "Set up..."
+		, help: "Set the webhook of the Discord channel the alerts go to (Discord: the channel's Edit Channel > Integrations > Webhooks > New Webhook > Copy Webhook URL): paste it in - it's typed hidden and kept only in Windows Credential Manager (never in PlayerStats.txt, a settings file or debug.log) - and a test message is sent. Left empty: a test message to the one set. OFF: it's removed. The same as the tray menu's Discord alerts...."}))
+	;(the Login page: what auto-reconnect logs in with - no setting of its own, the button only)
+	list.Push(V1Obj({key: "-", label: "WIZARD101 LOGIN", page: "Login", sub: "What auto-reconnect logs back in with", icon: 0xE72E}))
+	list.Push(V1Obj({key: "loginsetup", label: "Your Wizard101 username and password", kind: "action", button: "Set...", help: "The login auto-reconnect types into the game's login box when the game has closed, hangs on a loading screen or logs you out: your username and password, asked one after the other - kept only in Windows Credential Manager (the password encrypted), never in a file or debug.log. The same as the tray menu's Set Wizard101 login.... Without it, the bot can't start the game again by itself."}))
 	list.Push(V1Obj({key: "-", label: "PARTY (ONE WIZARD PER PC, SAME HOME NETWORK)", page: "Party", sub: "One wizard per PC, same home network", icon: 0xE716}))
+	list.Push(V1Obj({key: "partysetup", label: "This wizard's party name, and a follower's leader PC", kind: "action", button: "Set up..."
+		, help: "The party window: this wizard's name in the party, its part (Off / Leader / Follower - the setting below), a follower's leader PC address (this PC's own is shown there, to type on the others) and its part in a party battle. OK there keeps the name and the address (party.ini) and sets the two settings at once - shown here too. The same as the tray menu's Party...."}))
 	list.Push(V1Obj({key: "partyrole", label: "This wizard in the party", kind: "pick", def: 1, picks: ["Off", "Leader - quests, the others follow", "Follower - goes where the leader goes"]
-		, help: "Leader: quests as now, and waits while a follower is far, in another zone or not ready. Follower: goes where the leader goes instead of its own quest - to it, through the door it took, into its battles. Set this wizard's party name, and on a follower the leader PC's address, with the tray menu's Party.... The leader's PC asks once (Windows) to let Python through its firewall - allow it on Private networks."}))
+		, help: "Leader: quests as now, and waits while a follower is far, in another zone or not ready. Follower: goes where the leader goes instead of its own quest - to it, through the door it took, into its battles. Set this wizard's party name, and on a follower the leader PC's address, with Set up... at the top of this page (or the tray menu's Party...). The leader's PC asks once (Windows) to let Python through its firewall - allow it on Private networks."}))
 	list.Push(V1Obj({key: "partyport", label: "...the party's port", kind: "num", lo: 1024, hi: 65535, def: 47140
 		, help: "The leader's bot listens for its followers on this port of your home network; the same on every PC in the party."}))
 	list.Push(V1Obj({key: "partysecret", label: "...the party secret (0 = none)", kind: "num", lo: 0, hi: 999999999, def: 0
@@ -297,7 +306,8 @@ CfgSimpleKeys()
 		{
 		keys := V1Obj()
 		for each, k in ["handsoffon", "mouselock", "gamefront", "gamehigh", "traybot", "traygame", "healat", "potionat", "potionwalk", "fleeon", "quicksell", "enemyspells", "defendat", "battlesonly", "mobavoid", "mousesteer", "speedhack"
-			, "cardlogic", "healthocr", "drawenchant", "alertson", "partyrole", "partybattle", "carrymain", "overlay"]
+			, "cardlogic", "healthocr", "drawenchant", "alertson", "partyrole", "partybattle", "carrymain", "overlay"
+			, "alertsetup", "partysetup", "loginsetup"]
 			keys[k] := 1
 		}
 	return keys
@@ -492,6 +502,13 @@ CfgShow()
 				if (cfgDh != CfgParts.ctlH)
 					SendMessage(0x153, -1, SendMessage(0x154, -1, 0, cfgC) + CfgParts.ctlH - cfgDh, cfgC)
 				}
+			else if (cfgS.kind = "action")
+				{
+				;(a button that opens a window - CfgAction - drawn as the window's other buttons)
+				cfgC := cfgG.Add("Button", "x0 y0 w" CfgPx(120) " h" CfgParts.ctlH, cfgS.button)
+				cfgC.OnNotify(-12, CfgDrawButton)
+				cfgC.OnEvent("Click", CfgAction.Bind(cfgS.key))
+				}
 			else
 				{
 				cfgV := Round(cfgV)
@@ -517,7 +534,9 @@ CfgShow()
 				}
 			cfgC.OnEvent("Focus", CfgSeen)
 			cfgR.ctl := cfgC
-			CfgCtls[cfgS.key] := cfgC.Hwnd, CfgShownVals[cfgS.key] := cfgV
+			;(an action row has no value: not one of the settings Save looks at)
+			if (cfgS.kind != "action")
+				CfgCtls[cfgS.key] := cfgC.Hwnd, CfgShownVals[cfgS.key] := cfgV
 			CfgHelps[cfgR.label.Hwnd + 0] := cfgHelp, CfgHelps[cfgC.Hwnd + 0] := cfgHelp
 			}
 		;(shown once, hidden, at a size of its own: a later Show doesn't size it to its controls - CfgLayout places it)
@@ -705,6 +724,8 @@ CfgPageLayout(pg)
 			r.ctl.Move(cx, y + (rh - CfgPx(22)) // 2)
 		else if (r.s.kind = "pick")
 			r.ctl.Move(cx, cy, colW)
+		else if (r.s.kind = "action")
+			r.ctl.Move(cx, cy, CfgPx(120), ctlH)
 		else
 			{
 			r.ctl.Move(cx, cy, ew, ctlH)
@@ -913,6 +934,35 @@ CfgReadMe(*)
 		Cfg["CfgNote"].Value := "No README.txt in the bot's AutoFarmer folder"
 	else if (V1Run("notepad.exe `"" rmFile "`""))
 		Cfg["CfgNote"].Value := "Notepad couldn't be started for README.txt"
+	}
+
+;An action row's button (CfgList kind "action"): the window it opens - the Discord webhook, the party window, the
+;Wizard101 login (as the tray menu's items open them) - its boxes in front of the Settings window (owned by it)
+CfgAction(key, *)
+	{
+	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
+	DebugLog("Settings: " key " picked")
+	try Cfg.Opt("+OwnDialogs")
+	if (key = "alertsetup")
+		{
+		if (V1IsFunc("AlertSetup"))
+			AlertSetup.Call()
+		}
+	else if (key = "loginsetup")
+		{
+		if (V1IsFunc("ReconnectSetLogin"))
+			ReconnectSetLogin.Call()
+		}
+	else if (key = "partysetup" && V1IsFunc("PartySetup"))
+		{
+		;(an error opening it logged and said in a tray tip, not a box - Party.ahk PartyWinFailed, as the tray menu's)
+		try PartySetup.Call()
+		catch Any as caErr
+			{
+			if (V1IsFunc("PartyWinFailed"))
+				PartyWinFailed.Call(caErr)
+			}
+		}
 	}
 
 ;The window's size and page kept for the next time it opens (dashboard.ini [settingswin]: its inside in window units -
