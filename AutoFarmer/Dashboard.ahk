@@ -2095,6 +2095,9 @@ DashRefresh()
 		doing := "Wizard101 is in the tray - Bot > Show Wizard101 brings it back"
 	else if (!BotOn)
 		doing := BotEverOn ? "Off - " HkText("bot") " turns the bot on" : "Standby - press " HkText("bot") " to start the bot"
+	;(no Wizard101 running at all: the bot waits for it, doing nothing - Autofarmer.ahk BattleLoop)
+	else if (BotNoGame)
+		doing := "Waiting for Wizard101 - it isn't running"
 	else if (PotionRecording)
 		doing := "Recording potion buying"
 	else if (LearnAll)

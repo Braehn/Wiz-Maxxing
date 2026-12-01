@@ -5505,6 +5505,9 @@ HkApply()
 ;The bot on (F6): off, it does nothing - no battles, walking, potions or reconnecting. Opened by the game in
 ;standby (/standby: "Open with Wizard101") it starts off; never turned on, the game closing closes it too
 global BotOn := 1, BotStandby := 0, BotEverOn := 1, BotGameSeenAt := A_TickCount
+;(no Wizard101 running at all: the battle loop waits for one and does nothing else - said once, BattleLoop; the
+;dashboard says so too)
+global BotNoGame := 0
 ;(a potion run started from the tray: on for it even with the bot off)
 global PotionManual := 0
 for each, botArg in A_Args
@@ -5837,6 +5840,7 @@ BattleLoop() {
 global
 local _dir, _title ; (v1 passed these literals as temporaries: locals here, not globals)
 local startPic ; (v2-only: the round start's Pass picture's path, for its messages)
+local loopGame ; (v2-only: a Wizard101 running at all - any client -, asked once a pass)
 ;Checks if in battle
 ;(TODO - TODO.md goal 3, needs the game: the round's start and the battle's end from the game's memory - Vision.ahk
 ;VisionPhase's "hand" / "none" with EnemySpells.ahk BattleLogPlanning - once it's been seen that the planning window's flag
@@ -5854,6 +5858,7 @@ Loop
 	BrecRoundClose()
 	;(battles only switched - Settings, the tray menu: said, and walking off - BattlesOnlyTick)
 	BattlesOnlyTick()
+	loopGame := ProcessExist(GameExe)
 	;Corrections made on the dashboard's Spells tab: applied here, out of battle only - never in a round, where a hit
 	;moved to another slot would take the round's enchants and saved pips with it (Spells.ahk). With the bot off too
 	;An update installed by itself (UpdAuto - Settings: autoupdate): out of battle only too
@@ -5863,8 +5868,9 @@ Loop
 		UpdAuto()
 		;(the game's memory readers a game patch broke: asked every 60 s, said once a build - Vision.ahk VisionReadersLook)
 		VisionReadersLook()
-		;(the deck for what's ahead - Decks.ahk)
-		DeckTick()
+		;(the deck for what's ahead - Decks.ahk: it puts an in-game deck on - not with no game to put it on)
+		if (loopGame)
+			DeckTick()
 		}
 	;Off (F6) - or opened by the game in standby: nothing till F6 (no battles, walking, potions or reconnecting).
 	;Opened in standby and never turned on: Wizard101 closing closes the bot too (it opens again with the game)
@@ -5892,6 +5898,27 @@ Loop
 		Sleep(300)
 		continue
 		}
+	;No Wizard101 running at all (no client - the user asked, 2026-11-30): nothing to play, read or click. No search of
+	;the screen for its rounds - with no game window the game area is the whole screen, other programs' windows too -,
+	;no walking, keys, mouse, potions or deck; the dashboard, the tray, the keys, updates and the helper go on. A game
+	;that closed while the bot played: auto-reconnect's restart still runs (ReconnectCheck - it asks first, and only
+	;with a saved login). Said once, and again when the game's back
+	if (!loopGame)
+		{
+		if (KeysDown || HeldW)
+			ReleaseKeys()
+		;(your mouse never locked with no game - Settings.ahk MouseLockRelease)
+		MouseLockRelease("Wizard101 isn't running")
+		if (!BotNoGame)
+			BotNoGame := 1, DebugLog("Wizard101 isn't running - the bot waits for it: nothing looked for, pressed or clicked till it's up")
+		if (ReconnectCheck())
+			Sleep(300)
+		else
+			Sleep(1000)
+		continue
+		}
+	if (BotNoGame)
+		BotNoGame := 0, DebugLog("Wizard101 is running - the bot carries on")
 	;(carry mode - two clients: taken up again from the last run, both clients still there - Carry.ahk)
 	CarryTick()
 	UpdateGameRect()
@@ -7465,6 +7492,7 @@ return
 AutofarmerBlank()
 	{
 	global on := "", BotOn := "", BotStandby := "", BotEverOn := "", BotGameSeenAt := "", PotionManual := "", Stats := "", EnemyHP := ""
+	global BotNoGame := ""
 	global BossSlot := "", HealthStatus := "", AppliedBlades := "", BossTraps := "", AuraRounds := "", EnchantedHits := "", PipSaveFor := ""
 	global PipSaveRounds := "", PipSaveGaveUp := "", OwnHpPct := "", OwnHpRound := "", PipSaveBare := "", PipSaveTarget := "", PipSaveLastPips := ""
 	global PipSaveStall := "", PipOrbs := "", PlayerActive := "", PlayerActedAt := "", PlayerTookRound := "", RoundLeft := "", RoundAgain := "", PlayForMe := ""
