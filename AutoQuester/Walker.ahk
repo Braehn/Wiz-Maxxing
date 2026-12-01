@@ -118,7 +118,7 @@ global WkSigilSpots, WkSigilXAt, WkSigilGoal
 ;leaving at most once in SigilResetEvery at a spot)
 global SigilFails, SigilFailsRelog, SigilRelogMs, SigilResetEvery
 ;Stuck, counted and timed (TODO goal 2 "Measure it": the "badly stuck #N" and "stuck over - N s lost" lines the dashboard's
-;STATISTICS and vision\stuckreport.py count - WalkLostOpen ...): the episode under way (when it began, 0 none), the time lost in it so
+;Statistics and vision\stuckreport.py count - WalkLostOpen ...): the episode under way (when it began, 0 none), the time lost in it so
 ;far (ms: the gaps between steps of LostGap or less while walking - or with a "stuck" notice up, waiting for you -, battles left out),
 ;when that was last added to, its kind (obstacle, nocloser, teleport, commons, sigil, notice) and why, the unstick tries in it, badly
 ;stuck said for it (1); where it began - the distance to the goal and the route's way left (arrow units, "" not known), the zone, the
@@ -5869,7 +5869,7 @@ WalkStuckNoCommons(why)
 		%"AlertSend"%.Call("walk-trying", "Badly stuck", sncText)
 	}
 
-;---- Stuck: counted and timed (TODO goal 2 "Measure it" - the dashboard's STATISTICS, vision\stuckreport.py) ----
+;---- Stuck: counted and timed (TODO goal 2 "Measure it" - the dashboard's Statistics, vision\stuckreport.py) ----
 
 ;A badly-stuck episode counted: "badly stuck #N (kind): why" in the log - the dashboard counts the line (Dashboard.ahk DashParse: this
 ;run, and all time in dashboard.ini [stats]), so does vision\stuckreport.py. Every call counts: a dungeon run's stop (Dungeons.ahk) is

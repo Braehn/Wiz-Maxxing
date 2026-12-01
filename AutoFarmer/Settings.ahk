@@ -482,6 +482,8 @@ CfgShow()
 				cfgV := Max(1, Min(cfgS.picks.Length, Round(cfgV)))
 				cfgC := cfgG.Add("DropDownList", "x0 y0 w" CfgPx(200) " R" Min(12, cfgS.picks.Length) " AltSubmit Background242424 Choose" (cfgNew != "" ? cfgNew : cfgV), cfgS.picks)
 				CfgTheme(cfgC.Hwnd, "DarkMode_CFD")
+				;(its list, dropped down, dark too - Dashboard.ahk DashDropList)
+				DashDropList(cfgC.Hwnd)
 				;(its list, dropped down, wide enough for its longest picks - CB_SETDROPPEDWIDTH; never narrower than it)
 				SendMessage(0x160, CfgPx(330), 0, cfgC)
 				;(as tall as a number's box: CB_SETITEMHEIGHT of its shown part)
@@ -1009,7 +1011,9 @@ CfgTreeDraw(ctl, lp)
 	}
 
 ;A check box drawn as a switch (NM_CUSTOMDRAW): on - a light track, its dark knob on the right; off - a dark track with
-;a rim, its knob on the left; a little lighter under the mouse; its rim light with the keyboard's focus
+;a rim, its knob on the left; a little lighter under the mouse; its rim light with the keyboard's focus. One with words
+;(the dashboard's - Dashboard.ahk DashLookOf): a smaller switch at its left, in the middle of its height, and its words
+;after it; greyed out (CDIS_DISABLED), the switch and the words dim
 CfgDrawSwitch(ctl, lp)
 	{
 	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
@@ -1018,22 +1022,56 @@ CfgDrawSwitch(ctl, lp)
 		return 0
 	dc := NumGet(lp, nmDc, "Ptr"), st := NumGet(lp, nmState, "UInt")
 	l := NumGet(lp, nmRc, "Int"), t := NumGet(lp, nmRc + 4, "Int"), r := NumGet(lp, nmRc + 8, "Int"), b := NumGet(lp, nmRc + 12, "Int")
-	;(BM_GETCHECK; CDIS_HOT; CDIS_FOCUS, when Windows shows focus - WM_QUERYUISTATE's UISF_HIDEFOCUS not set)
+	;(BM_GETCHECK; CDIS_HOT; CDIS_FOCUS, when Windows shows focus - WM_QUERYUISTATE's UISF_HIDEFOCUS not set; CDIS_DISABLED)
 	on := SendMessage(0xF0, 0, 0, ctl) = 1
-	hot := st & 0x40, focus := (st & 0x10) && !(SendMessage(0x129, 0, 0, ctl) & 1)
-	tw := r - l, th := b - t
+	hot := st & 0x40, focus := (st & 0x10) && !(SendMessage(0x129, 0, 0, ctl) & 1), grey := st & 0x4
+	words := ctl.Text
+	;(the switch: the whole box - or, with words, CfgSwitchW() x CfgSwitchH() at its left, in the middle of its height)
+	tw := words = "" ? r - l : Min(r - l, CfgSwitchW()), th := words = "" ? b - t : Min(b - t, CfgSwitchH())
+	tt := t + (b - t - th) // 2, pad := words = "" ? CfgPx(4) : CfgPx(3)
 	g := CfgCanvas(dc)
-	CfgFillRect(g, l, t, tw, th, 0xFF3C3C3C)
-	CfgRoundRect(g, l + 0.5, t + 0.5, tw - 1, th - 1, (th - 1) / 2, on ? (hot ? 0xFFEDEDED : 0xFFDCDCDC) : (hot ? 0xFF303030 : 0xFF262626), focus ? 0xFF8AB4F8 : on ? 0 : 0xFF6E6E6E)
-	kd := th - CfgPx(8)
-	CfgEllipse(g, on ? r - CfgPx(4) - kd : l + CfgPx(4), t + (th - kd) / 2, kd, kd, on ? 0xFF393939 : 0xFFA8A8A8)
+	CfgFillRect(g, l, t, r - l, b - t, 0xFF3C3C3C)
+	if (grey)
+		CfgRoundRect(g, l + 0.5, tt + 0.5, tw - 1, th - 1, (th - 1) / 2, on ? 0xFF6A6A6A : 0xFF2E2E2E, on ? 0 : 0xFF4A4A4A)
+	else
+		CfgRoundRect(g, l + 0.5, tt + 0.5, tw - 1, th - 1, (th - 1) / 2, on ? (hot ? 0xFFEDEDED : 0xFFDCDCDC) : (hot ? 0xFF303030 : 0xFF262626), focus ? 0xFF8AB4F8 : on ? 0 : 0xFF6E6E6E)
+	kd := th - 2 * pad
+	CfgEllipse(g, on ? l + tw - pad - kd : l + pad, tt + (th - kd) / 2, kd, kd, grey ? (on ? 0xFF3C3C3C : 0xFF5A5A5A) : on ? 0xFF393939 : 0xFFA8A8A8)
 	DllCall("gdiplus\GdipDeleteGraphics", "Ptr", g)
+	;(its words after it, in its own font: DT_VCENTER, DT_SINGLELINE, DT_END_ELLIPSIS, DT_HIDEPREFIX - "&&" one "&")
+	if (words != "")
+		{
+		rc := Buffer(16, 0), NumPut("Int", l + tw + CfgSwitchGap(), "Int", t, "Int", r, "Int", b, rc)
+		old := DllCall("SelectObject", "Ptr", dc, "Ptr", SendMessage(0x31, 0, 0, ctl), "Ptr")
+		DllCall("SetBkMode", "Ptr", dc, "Int", 1)
+		DllCall("SetTextColor", "Ptr", dc, "UInt", grey ? 0x7A7A7A : 0xDCDCDC)
+		DllCall("DrawTextW", "Ptr", dc, "WStr", words, "Int", -1, "Ptr", rc, "UInt", 0x108024)
+		DllCall("SelectObject", "Ptr", dc, "Ptr", old)
+		}
 	;(CDRF_SKIPDEFAULT: nothing more drawn)
 	return 4
 	}
 
+;A switch with words (CfgDrawSwitch): its width and height, and the gap before its words - pixels on this screen
+CfgSwitchW()
+	{
+	return CfgPx(24)
+	}
+
+CfgSwitchH()
+	{
+	return CfgPx(14)
+	}
+
+CfgSwitchGap()
+	{
+	return CfgPx(5)
+	}
+
 ;A button drawn dark, as GIMP's (NM_CUSTOMDRAW): its rounded face lighter under the mouse and darker held down, its rim
-;light with the keyboard's focus; its text in the middle, in its own font
+;light with the keyboard's focus; greyed out (CDIS_DISABLED), its face flat and its words dim; a push-like radio button
+;that's picked (the dashboard's Cards tab row) a lighter face with a light rim, as the tab picked has. Its text in the
+;middle, in its own font - "&&" shown as one "&", as Windows shows it on a button
 CfgDrawButton(ctl, lp)
 	{
 	local v1Keep := V1Thread() ; (v1: each thread had its own ErrorLevel)
@@ -1042,18 +1080,21 @@ CfgDrawButton(ctl, lp)
 		return 0
 	dc := NumGet(lp, nmDc, "Ptr"), st := NumGet(lp, nmState, "UInt")
 	l := NumGet(lp, nmRc, "Int"), t := NumGet(lp, nmRc + 4, "Int"), r := NumGet(lp, nmRc + 8, "Int"), b := NumGet(lp, nmRc + 12, "Int")
-	;(CDIS_SELECTED: held down; CDIS_HOT; CDIS_FOCUS, when Windows shows focus)
-	down := st & 0x1, hot := st & 0x40, focus := (st & 0x10) && !(SendMessage(0x129, 0, 0, ctl) & 1)
+	;(CDIS_SELECTED: held down; CDIS_HOT; CDIS_FOCUS, when Windows shows focus; CDIS_DISABLED; a radio button picked -
+	;BM_GETCHECK)
+	down := st & 0x1, hot := st & 0x40, focus := (st & 0x10) && !(SendMessage(0x129, 0, 0, ctl) & 1), grey := st & 0x4
+	picked := ctl.Type = "Radio" && SendMessage(0xF0, 0, 0, ctl) = 1
+	face := grey ? 0xFF303030 : down ? 0xFF1E1E1E : picked ? (hot ? 0xFF3E3E3E : 0xFF373737) : hot ? 0xFF353535 : 0xFF2A2A2A
 	g := CfgCanvas(dc)
 	CfgFillRect(g, l, t, r - l, b - t, 0xFF3C3C3C)
-	CfgRoundRect(g, l + 0.5, t + 0.5, r - l - 1, b - t - 1, CfgPx(4), down ? 0xFF1E1E1E : hot ? 0xFF353535 : 0xFF2A2A2A, focus ? 0xFF8AB4F8 : 0xFF1E1E1E)
+	CfgRoundRect(g, l + 0.5, t + 0.5, r - l - 1, b - t - 1, CfgPx(4), face, focus ? 0xFF8AB4F8 : picked ? 0xFF9A9A9A : grey ? 0xFF2A2A2A : 0xFF1E1E1E)
 	DllCall("gdiplus\GdipDeleteGraphics", "Ptr", g)
-	;(DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX - a pixel lower held down)
+	;(DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_HIDEPREFIX - a pixel lower held down)
 	rc := Buffer(16, 0), NumPut("Int", l, "Int", t + (down ? 1 : 0), "Int", r, "Int", b + (down ? 1 : 0), rc)
 	old := DllCall("SelectObject", "Ptr", dc, "Ptr", SendMessage(0x31, 0, 0, ctl), "Ptr")
 	DllCall("SetBkMode", "Ptr", dc, "Int", 1)
-	DllCall("SetTextColor", "Ptr", dc, "UInt", 0xDCDCDC)
-	DllCall("DrawTextW", "Ptr", dc, "WStr", ctl.Text, "Int", -1, "Ptr", rc, "UInt", 0x825)
+	DllCall("SetTextColor", "Ptr", dc, "UInt", grey ? 0x7A7A7A : 0xDCDCDC)
+	DllCall("DrawTextW", "Ptr", dc, "WStr", ctl.Text, "Int", -1, "Ptr", rc, "UInt", 0x100025)
 	DllCall("SelectObject", "Ptr", dc, "Ptr", old)
 	return 4
 	}
@@ -1081,12 +1122,15 @@ CfgCanvas(dc)
 	return g
 	}
 
-;A rectangle filled with argb (0xAARRGGBB)
+;A rectangle filled with argb (0xAARRGGBB) - edge to edge, not smoothed: smoothed, its outer pixels were only half
+;covered, and a light line of what was under them showed along a button's top and left edges
 CfgFillRect(g, x, y, w, h, argb)
 	{
 	br := 0
 	DllCall("gdiplus\GdipCreateSolidFill", "UInt", argb, "Ptr*", &br)
+	DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", g, "Int", 3)
 	DllCall("gdiplus\GdipFillRectangle", "Ptr", g, "Ptr", br, "Float", x, "Float", y, "Float", w, "Float", h)
+	DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", g, "Int", 4)
 	DllCall("gdiplus\GdipDeleteBrush", "Ptr", br)
 	}
 

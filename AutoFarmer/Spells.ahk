@@ -755,10 +755,11 @@ SpCellOpen(row, scSub)
 	SpCell.OnEvent("Close", SpCellGuiClose)
 	SpCell.OnEvent("Escape", SpCellGuiEscape)
 	SpCell.MarginX := 0, SpCell.MarginY := 0
-	;(v1: Gui, SpCell:Color, 111317, 111317 - the window's, and behind the Edit: Background111317)
-	SpCell.BackColor := "111317"
-	SpCell.SetFont("s9 w400 cF2F2F2", "Segoe UI")
-	SpCell.Add("Edit", "x0 y0 w" Max(60, Round(scW / scDpi)) " h" Max(20, Round(scH / scDpi) + 4) " -E0x200 Background111317 vSpCellText" (scCol = "name" ? " Limit40" : scCol = "value" ? " Number Limit5" : " Limit2"), scNow)
+	;(v1: Gui, SpCell:Color, 111317, 111317 - the window's, and behind the Edit. The list's colours since the dashboard
+	;took the Settings window's look, 2026-11-30: 242424, its words DCDCDC)
+	SpCell.BackColor := "242424"
+	SpCell.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	SpCell.Add("Edit", "x0 y0 w" Max(60, Round(scW / scDpi)) " h" Max(20, Round(scH / scDpi) + 4) " -E0x200 Background242424 vSpCellText" (scCol = "name" ? " Limit40" : scCol = "value" ? " Number Limit5" : " Limit2"), scNow)
 	ogcButton := SpCell.Add("Button", "x0 y0 w0 h0 Hidden Default")
 	ogcButton.OnEvent("Click", SpCellOk.Bind("Normal"))
 	SpCell.Show("x" scX " y" scY - 2 " AutoSize" (SpCellHidden ? " Hide" : ""))
@@ -816,11 +817,15 @@ SpCellPick(c, col, scX, scY, scW, scH)
 	SpCell.OnEvent("Close", SpCellGuiClose)
 	SpCell.OnEvent("Escape", SpCellGuiEscape)
 	SpCell.MarginX := 0, SpCell.MarginY := 0
-	;(v1: Gui, SpCell:Color, 111317, 111317 - the window's, and behind the DropDownList: Background111317)
-	SpCell.BackColor := "111317"
-	SpCell.SetFont("s9 w400 c000000", "Segoe UI")
+	;(v1: Gui, SpCell:Color, 111317, 111317 - the window's, and behind the DropDownList. The list's colours since the
+	;dashboard took the Settings window's look, 2026-11-30: 242424, its words DCDCDC, Windows' dark frame and arrow)
+	SpCell.BackColor := "242424"
+	SpCell.SetFont("s9 w400 cDCDCDC", "Segoe UI")
 	;(every kind shown at once - 29 since 2026-10-26, every spell type of the game's)
-	scDdl := SpCell.Add("DropDownList", "x0 y0 w" Max(90, Round(scW / scDpi)) " R" Min(30, SpCellChoices.Length) " AltSubmit Background111317 vSpCellText", StrSplit(items, "|"))
+	scDdl := SpCell.Add("DropDownList", "x0 y0 w" Max(90, Round(scW / scDpi)) " R" Min(30, SpCellChoices.Length) " AltSubmit Background242424 vSpCellText", StrSplit(items, "|"))
+	CfgTheme(scDdl.Hwnd, "DarkMode_CFD")
+	;(its list, dropped down at once below, dark too - Dashboard.ahk DashDropList)
+	DashDropList(scDdl.Hwnd)
 	if (now)
 		scDdl.Choose(now)
 	SpCell.Show("x" scX " y" scY - 2 " AutoSize" (SpCellHidden ? " Hide" : ""))

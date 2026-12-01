@@ -9,7 +9,7 @@
 ; /enemyseen - wiki\casts.json), so the odds sharpen with every battle.
 ;
 ; The odds (the helper's /enemies - vision\enemies.py): each creature's spells off the Fandom wiki, its pips estimated by
-; the round, the casts so far. Each round: logged ("  enemy spells: ...") and shown on the dashboard (WHAT IT SEES:
+; the round, the casts so far. Each round: logged ("  enemy spells: ...") and shown on the dashboard (What it sees:
 ; Threat). Defending (EnemyDefend): when the chance this round's enemy hits kill the wizard is defendat % or more and no
 ; hit in hand kills them all (the kill check runs first) - a heal, else Tower Shield, before anything else.
 

@@ -80,7 +80,7 @@ Before you start
 2. Play as usual with the new settings off - send the debug.log lines
    (nothing new acts yet: these only log)
 	2.1 Stuck: after a session, python vision\stuckreport.py (send its
-	    output); the dashboard's STATISTICS shows "Badly stuck N".
+	    output); the dashboard's Statistics shows "Badly stuck N".
 	2.2 Sigils: any "Walk: sigil: didn't start" and "Walk: sigil: in <zone>
 	    N s after X" lines.
 	2.3 Cards by memory: "Memory card boxes (log only): ..." and "cast check

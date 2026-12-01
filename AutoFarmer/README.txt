@@ -366,7 +366,7 @@ While a newer version is out, the dashboard's menu bar says so at its right
 end ("Update to v..." - a click on it checks the same way; it looks it up 45 s
 after the bot starts and every autoupdate minutes, out of the bot's way). The
 version is in the windows' titles, the tray menu's first line, the
-dashboard's STATISTICS and its Help > About. Needs a GitHub token once per PC
+dashboard's Statistics and its Help > About. Needs a GitHub token once per PC
 (Setup.exe, "GitHub updates").
 Your settings, learned cards, potion routes and pictures are kept.
 updater.log (next to Wiz-Maxxing.exe) says what it did.
@@ -480,7 +480,7 @@ closer to when it's clearly closer again (10 nearer the goal, or 30 on along
 the route), in another zone, at the goal or at the Commons; the gaps between
 the walker's steps only (a battle, a loading screen, the bot off: left out),
 and the wait for you after a "Stuck" notice too - is logged when it ends. The
-dashboard's STATISTICS: "Badly stuck N (12 min; all: M, 3.4 h)" - the time
+dashboard's Statistics: "Badly stuck N (12 min; all: M, 3.4 h)" - the time
 lost this run, then all time (kept in dashboard.ini [stats] badstuck /
 stucklost). debug.log:
 "Walk: badly stuck #N (kind): why", "Walk: stuck over - N s lost (kind, T
@@ -1018,8 +1018,8 @@ moving.
 
 Report a bug (the dashboard's Help menu, or the tray menu): say what
 went wrong; Send posts it as an issue on the Wiz-Maxxing repo on GitHub, with
-the version, this PC's name, the screen, what the dashboard's STATISTICS and
-WHAT IT SEES show and (ticked) the end of debug.log and of vision\vision.log
+the version, this PC's name, the screen, what the dashboard's Statistics and
+What it sees show and (ticked) the end of debug.log and of vision\vision.log
 (the vision helper's own log) - anything that looks secret (a Discord webhook,
 a GitHub token, password=..., the network PIN) blanked out. It uses the
 updates' GitHub token, which needs Issues: Read and write as well: on
@@ -1030,7 +1030,7 @@ the window keeps what you typed until it's sent.
 
 Simple and advanced views: the dashboard's View > Simple view (ticked while
 it's simple) switches it - simple shows what the bot is doing and seeing
-(STATISTICS, WHAT IT SEES), advanced adds the live log under them.
+(Statistics, What it sees), advanced adds the live log under them.
 The Settings window's "All settings" / "Fewer settings" switches it between the
 most used settings and all of them (changes not saved yet are kept). Each is
 remembered (dashboard.ini [view]); a new install starts simple, one that ran
@@ -1051,7 +1051,7 @@ hides it; it opens on a monitor the game isn't on and remembers where you put
 it (dashboard.ini). It never takes the focus by itself. Its X (close) stops
 the bot; minimise it (or Windows+2) to just put it away - with "Put the bot's
 window in the tray" on (below), its X and minimise put it in the tray and the
-bot plays on. Next to STATISTICS:
+bot plays on. Next to Statistics:
 the CPU and RAM in use, every second - the bot (with its vision helper), the
 game and the whole PC (CPU share of all cores, RAM in use). Its tabs: Bot (all
 that), Dungeons (below), Spells (the cards it learned - see "Learned spells"

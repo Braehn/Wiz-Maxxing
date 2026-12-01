@@ -826,7 +826,7 @@ DungeonStep()
 				}
 			if (r.loadTries > 2)
 				{
-				;(counted badly stuck - the dashboard's STATISTICS, vision\stuckreport.py)
+				;(counted badly stuck - the dashboard's Statistics, vision\stuckreport.py)
 				WalkBadlyStuckCount("dungeon", "the way from " r.fromZone " into " st.zone " didn't load (3 tries) - '" r.name "'")
 				DgStop("the way from " r.fromZone " into " st.zone " didn't load (3 tries)")
 				return
@@ -897,7 +897,7 @@ DungeonStep()
 		r.unstuck += 1
 		if (r.unstuck > 4)
 			{
-			;(counted badly stuck - the dashboard's STATISTICS, vision\stuckreport.py)
+			;(counted badly stuck - the dashboard's Statistics, vision\stuckreport.py)
 			WalkBadlyStuckCount("dungeon", "stuck " Round(d) " from step " r.i " (" st.zone ") - '" r.name "'")
 			DgStop("stuck " Round(d) " from step " r.i " (" st.zone ") - no closer after backing up 4 times")
 			return

@@ -168,7 +168,7 @@ MenuNothing()
 return
 
 ;The latest release looked up now and then, out of this process (Wiz-Maxxing /latest writes updater.ini): the
-;dashboard's menu bar (Update to vX) and STATISTICS say from it whether a newer version is out - and UpdAuto installs it.
+;dashboard's menu bar (Update to vX) and Statistics say from it whether a newer version is out - and UpdAuto installs it.
 ;45 s after start, then every autoupdate minutes (Settings; 2 hours with it off)
 UpdPeekNow:
 UpdPeekNow()

@@ -1,7 +1,7 @@
 #Warn Unreachable, Off
 ; BugReport.ahk - "Report a bug" (the dashboard's Help menu, the tray menu): a window where you say what went wrong.
 ; Send posts it as an issue on the Wiz-Maxxing repo on GitHub, with the bot's version and setup, what the dashboard's
-; STATISTICS and WHAT IT SEES show, and the end of debug.log and of vision\vision.log (the vision helper's own log).
+; Statistics and What it sees show, and the end of debug.log and of vision\vision.log (the vision helper's own log).
 ; AHK v1.1, functions and labels only; #Included by Autofarmer.ahk.
 ;
 ; Wiz-Maxxing.exe /report posts it (Updater.ahk UpReport), with the GitHub token in Windows Credential Manager - this
@@ -162,8 +162,8 @@ BugSay(msg)
 	return ""
 	}
 
-;The issue's text (GitHub markdown): what you wrote; the bot's version and setup; what the dashboard's STATISTICS and
-;WHAT IT SEES show now; and (addLog) as much of the end of debug.log as GitHub's 65536 characters leave room for, then
+;The issue's text (GitHub markdown): what you wrote; the bot's version and setup; what the dashboard's Statistics and
+;What it sees show now; and (addLog) as much of the end of debug.log as GitHub's 65536 characters leave room for, then
 ;the end of vision\vision.log (BugVisionTail). What looks secret is blanked out (BugRedact)
 BugBody(what, addLog)
 	{

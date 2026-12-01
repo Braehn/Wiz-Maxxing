@@ -19,7 +19,7 @@ global DashHwnd, DashCon, DashShown, DashPaused, DashHeld, DashStart ;(v1 never 
 ;Counts (rounds, passes, ...) and casts per card; what it sees ({key: text}); card names off PlayerStats.txt
 global DashN, DashCasts, DashSees, DashNames ;(v1 never ran: DashN := "", DashCasts := "", DashSees := "", DashNames := "" - blank at start: DashboardBlank)
 global DashHead, DashStatText, DashSeeText, DashConsole
-;CPU and RAM in use, on the STATISTICS row (DashUsage)
+;CPU and RAM in use, on the Statistics row (DashUsage)
 global DashUsageText
 ;The view: simple (1 - what it's doing and seeing: no log) or advanced (0 - everything, the log too); View > Simple
 ;view switches it. The LOG heading
@@ -64,33 +64,38 @@ DashInit()
 	Dash.OnEvent("Close", DashGuiClose)
 	Dash.OnEvent("Size", DashGuiSize)
 	;(v1: Gui, Dash:Color, 1B1D22, 111317 - v2 has no control colour for the window: each Edit and DropDownList that
-	;took it says Background111317 itself, as the ListViews do; the read-only NetLog took the window's, 1B1D22. v1's
-	;DropDownList face had the window's colour too, its list the controls' - v2's Background is one colour for both)
-	Dash.BackColor := "1B1D22"
+	;took it says its Background itself, as the ListViews do. v1's DropDownList face had the window's colour too, its list
+	;the controls' - v2's Background is one colour for both)
+	;(the Settings window's look - GIMP's dark theme, you asked 2026-11-30: the window 3C3C3C, its boxes, lists and logs
+	;242424, words DCDCDC, the quieter ones A8A8A8, notes green B9E2B9; its title bar dark; its buttons, switches, tab row,
+	;menu bar and lists' headers drawn so - DashLook, after the menu bar)
+	Dash.BackColor := "3C3C3C"
 	Dash.MarginX := 12, Dash.MarginY := 10
-	Dash.SetFont("s11 w600 cF2F2F2", "Segoe UI")
+	CfgDarkFrame(DashHwnd)
+	Dash.SetFont("s11 w600 cDCDCDC", "Segoe UI")
 	Dash.Add("Text", "x12 y10 w622 h22 vDashHead", BotVersion())
 	;(the bot on / off: the heading row's right end - DashGuiSize keeps it there; its words: DashBotShow, DashKeysChanged.
 	;"on" till BotOnShow says how it is, as the bot starts)
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
 	Dash.Add("Button", "x640 y7 w136 h24 vDashBotBtn", "Bot: on (" HkText("bot") ")").OnEvent("Click", DashGLabel.Bind(DashBotToggle, "Normal"))
 	;Seven tabs: Bot (statistics, what it sees, the log), Dungeons (Dungeons.ahk), Spells (the cards the bot learned by
 	;itself: Spells.ahk), Cards (your hand, the enemies' spells), Network (Network.ahk), Keys (Hotkeys.ahk) and Battles
-	;(every card cast in a battle: DashBhFill)
-	Dash.SetFont("s9 w600 cF2F2F2", "Segoe UI")
+	;(every card cast in a battle: DashBhFill). Its row of tabs drawn as the Settings window's look has it: DashTabProc
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
 	tabs := Dash.Add("Tab3", "x6 y36 w772 h742 +Buttons -Theme vDashTabs", ["Bot", "Dungeons", "Spells", "Cards", "Network", "Keys", "Battles"])
 	tabs.UseTab(1)
-	Dash.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-	Dash.Add("Text", "x12 y68 w86 h16", "STATISTICS")
-	Dash.SetFont("s8 w400 c9AA0A6", "Segoe UI")
+	;(each section's heading bold, in the words' colour - as the Settings window's names)
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
+	Dash.Add("Text", "x12 y68 w86 h16", "Statistics")
+	Dash.SetFont("s8 w400 cA8A8A8", "Segoe UI")
 	Dash.Add("Text", "x100 y69 w270 h16 vDashUsageText", "CPU / RAM ...")
-	Dash.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-	Dash.Add("Text", "x372 y68 w150 h16", "WHAT IT SEES")
-	Dash.SetFont("s9 w400 cDADADA", "Consolas")
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
+	Dash.Add("Text", "x372 y68 w150 h16", "What it sees")
+	Dash.SetFont("s9 w400 cDCDCDC", "Consolas")
 	Dash.Add("Text", "x12 y88 w350 h190 vDashStatText")
 	Dash.Add("Text", "x372 y88 w400 h196 vDashSeeText")
-	Dash.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-	Dash.Add("Text", "x12 y286 w200 h16 vDashLogHead", "LOG")
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
+	Dash.Add("Text", "x12 y286 w200 h16 vDashLogHead", "Log")
 	;(each kind of line in its colour - movement, battle, waits... - set in View > Log colours...: a rich edit, as an
 	;Edit can't colour its lines; read-only, no wrap. Down to the window's bottom - DashGuiSize)
 	Dash.SetFont("s9 w400 cB9E2B9", "Consolas")
@@ -99,53 +104,55 @@ DashInit()
 	DashLogInit()
 	;The Dungeons tab: a run recorded once, walked again and again (Dungeons.ahk)
 	tabs.UseTab(2)
-	Dash.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-	Dash.Add("Text", "x12 y68 w400 h16", "DUNGEON FARMING")
-	Dash.SetFont("s9 w400 c9AA0A6", "Segoe UI")
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
+	Dash.Add("Text", "x12 y68 w400 h16", "Dungeon farming")
+	Dash.SetFont("s9 w400 cA8A8A8", "Segoe UI")
 	Dash.Add("Text", "x12 y88 w760 h48 vDgHelp", DashDgHelpText())
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
 	Dash.Add("Button", "x12 y142 w120 h26 vDgRecBtn", "Record a run").OnEvent("Click", DashGLabel.Bind(DgRecordClick, "Normal"))
 	Dash.Add("Button", "x138 y142 w150 h26 vDgRecStopBtn Disabled", "Stop recording (" HkText("record") ")").OnEvent("Click", DashGLabel.Bind(DgRecStopClick, "Normal"))
 	Dash.Add("Button", "x300 y142 w90 h26 vDgRunBtn", "Run").OnEvent("Click", DashGLabel.Bind(DgRunClick, "Normal"))
 	Dash.Add("Button", "x396 y142 w90 h26 vDgStopBtn Disabled", "Stop run").OnEvent("Click", DashGLabel.Bind(DgStopClick, "Normal"))
 	Dash.Add("Button", "x498 y142 w90 h26 vDgDelBtn", "Delete").OnEvent("Click", DashGLabel.Bind(DgDeleteClick, "Normal"))
 	Dash.Add("Button", "x594 y142 w110 h26 vDgFolderBtn", "Open folder").OnEvent("Click", DashGLabel.Bind(DgFolderClick, "Normal"))
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
 	Dash.Add("Text", "x12 y182 w44 h18 vDgTimesLabel", "Run it")
-	Dash.SetFont("s9 w400 cF2F2F2", "Segoe UI")
-	Dash.Add("Edit", "x58 y179 w60 h22 Number Right Background111317 vDgTimes", "0")
+	Dash.Add("Edit", "x58 y179 w60 h22 Number Right Background242424 vDgTimes", "0")
 	Dash.Add("UpDown", "vDgTimesUD Range0-9999 0x80", "0")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
-	Dash.Add("Text", "x126 y182 w220 h18 vDgTimesNote", "times (0 = until you stop it)")
-	Dash.Add("Checkbox", "x352 y182 w186 h18 vDgAvoid", "Keep away from mobs on the way")
+	Dash.Add("Text", "x126 y182 w180 h18 vDgTimesNote", "times (0 = until you stop it)")
+	;(a check box in the default colour: one of its own would have AutoHotkey take Windows' theme off it, and with it the
+	;drawing that makes it a switch with its words - DashLookOf, Settings.ahk CfgDrawSwitch. This one from x312, not 352:
+	;its words and the switch before them fit up to the Deck label - its words were cut off before, wrapped)
+	Dash.SetFont("cDefault")
+	Dash.Add("Checkbox", "x312 y182 w226 h18 vDgAvoid", "Keep away from mobs on the way")
+	Dash.SetFont("cDCDCDC")
 	;(the deck a run's fought with - kept in its file: Decks.ahk)
 	Dash.Add("Text", "x542 y182 w36 h18 vDgDeckT", "Deck")
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
-	Dash.Add("DropDownList", "x580 y179 w190 AltSubmit Background111317 vDgDeck", ["(none)"]).OnEvent("Change", DashGLabel.Bind(DgDeckPick, "Normal"))
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
+	Dash.Add("DropDownList", "x580 y179 w190 AltSubmit Background242424 vDgDeck", ["(none)"]).OnEvent("Change", DashGLabel.Bind(DgDeckPick, "Normal"))
 	;(v1.0.0: "Until its gear is swapped" and the run after it - kept in the picked run's file: Dungeons.ahk DgGearSet; the gear
 	;pass itself is Settings' gearswap - Gear.ahk)
+	Dash.SetFont("cDefault")
 	Dash.Add("Checkbox", "x12 y209 w300 h18 vDgUntilGear", "Until its gear is swapped (Settings: gearswap)").OnEvent("Click", DashGLabel.Bind(DgGearPick, "Normal"))
+	Dash.SetFont("cDCDCDC")
 	Dash.Add("Text", "x318 y210 w30 h18 vDgNextT", "then")
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
-	Dash.Add("DropDownList", "x352 y206 w240 AltSubmit Background111317 vDgNextRun", ["(stop)"]).OnEvent("Change", DashGLabel.Bind(DgGearPick, "Normal"))
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
+	Dash.Add("DropDownList", "x352 y206 w240 AltSubmit Background242424 vDgNextRun", ["(stop)"]).OnEvent("Change", DashGLabel.Bind(DgGearPick, "Normal"))
 	Dash.SetFont("s9 w400 cB9E2B9", "Consolas")
 	Dash.Add("Text", "x12 y234 w760 h50 vDgStatus", "Not running.")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	;(each list framed as the Settings window's list of pages is - one grey line, +Border: Windows' sunken edge, -E0x200,
+	;comes out a light blue-grey in its dark theme)
 	;(the Gear column - v1.0.0, after the hidden File one: DgSelected reads the 7th - its gear pass's state, learned\drops)
-	lv := Dash.Add("ListView", "x12 y286 w760 h502 vDgList AltSubmit -Multi Background111317 cDADADA", ["Run", "Steps", "Zones", "X", "Battles", "Recorded", "File", "Gear"])
+	lv := Dash.Add("ListView", "x12 y286 w760 h502 vDgList AltSubmit -Multi -E0x200 +Border Background242424 cDCDCDC", ["Run", "Steps", "Zones", "X", "Battles", "Recorded", "File", "Gear"])
 	lv.OnEvent("DoubleClick", DashGLabel.Bind(DgListEvent, "DoubleClick"))
 	lv.OnNotify(-101, DashLvItem.Bind(DgListEvent))
 	lv.ModifyCol(1, 260), lv.ModifyCol(2, "50 Integer"), lv.ModifyCol(3, "50 Integer"), lv.ModifyCol(4, "40 Integer"), lv.ModifyCol(5, "60 Integer")
 	lv.ModifyCol(6, 120), lv.ModifyCol(7, 0), lv.ModifyCol(8, 170)
 	;The Spells tab: the cards the bot learned by itself, and your corrections (Spells.ahk)
 	tabs.UseTab(3)
-	Dash.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-	Dash.Add("Text", "x12 y68 w400 h16", "LEARNED SPELLS")
-	Dash.SetFont("s9 w400 c9AA0A6", "Segoe UI")
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
+	Dash.Add("Text", "x12 y68 w400 h16", "Learned spells")
+	Dash.SetFont("s9 w400 cA8A8A8", "Segoe UI")
 	Dash.Add("Text", "x12 y88 w760 h32 vSpHelp", "Every card the bot learned by itself, and what it took it for. Pick one to see it. Change kind or Edit puts one right (applied out of battle; the learner never changes what you set). Forget: out of the list.")
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
 	Dash.Add("Button", "x12 y124 w100 h26 vSpKindBtn", "Change kind...").OnEvent("Click", DashGLabel.Bind(SpKindClick, "Normal"))
 	Dash.Add("Button", "x118 y124 w64 h26 vSpEditBtn", "Edit...").OnEvent("Click", DashGLabel.Bind(SpEditClick, "Normal"))
 	Dash.Add("Button", "x188 y124 w64 h26 vSpForgetBtn", "Forget").OnEvent("Click", DashGLabel.Bind(SpForgetClick, "Normal"))
@@ -156,73 +163,71 @@ DashInit()
 	Dash.Add("Button", "x656 y124 w66 h26 vSpRefreshBtn", "Refresh").OnEvent("Click", DashGLabel.Bind(SpRefreshClick, "Normal"))
 	Dash.SetFont("s9 w400 cB9E2B9", "Consolas")
 	Dash.Add("Text", "x12 y156 w760 h30 vSpStatus")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
-	lv := Dash.Add("ListView", "x12 y190 w612 h598 vSpList AltSubmit Background111317 cDADADA", ["Name", "Kind", "School", "Pips", "Value", "Sure", "In use", "Text read", "TC", "Learned", "Set", "Id"])
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	lv := Dash.Add("ListView", "x12 y190 w612 h598 vSpList AltSubmit -E0x200 +Border Background242424 cDCDCDC", ["Name", "Kind", "School", "Pips", "Value", "Sure", "In use", "Text read", "TC", "Learned", "Set", "Id"])
 	lv.OnNotify(-101, DashLvItem.Bind(SpListEvent))
 	lv.OnEvent("DoubleClick", DashGLabel.Bind(SpListEvent, "DoubleClick"))
 	lv.ModifyCol(1, 96), lv.ModifyCol(2, 84), lv.ModifyCol(3, 50), lv.ModifyCol(4, 34), lv.ModifyCol(5, 66), lv.ModifyCol(6, "44 Integer")
 	lv.ModifyCol(7, 112), lv.ModifyCol(8, 100), lv.ModifyCol(9, 26), lv.ModifyCol(10, 96), lv.ModifyCol(11, 50), lv.ModifyCol(12, 0)
 	;(the spell picked: its picture, and what the bot took it for under it)
 	Dash.Add("Picture", "x632 y190 w140 h233 Hidden vSpPreview")
-	Dash.SetFont("s8 w400 cDADADA", "Segoe UI")
+	Dash.SetFont("s8 w400 cDCDCDC", "Segoe UI")
 	Dash.Add("Text", "x632 y428 w140 h360 vSpPreviewTxt", "Pick a spell to see it.")
 	;The Cards tab: your hand - each card as the bot saw it this round, and what it took it for (DashHandSeen) - and the
 	;enemies' spells: what each is likely to cast this round (EnemySpells.ahk EnemyDanger: DashFoesSeen)
 	tabs.UseTab(4)
 	;(its row of views: your hand and the enemies, or one of your decks - Decks.ahk; push-like radio buttons: tabs inside a
-	;tab can't be)
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
+	;tab can't be. In the default colour, as a check box: drawn as the buttons are, the one picked lighter - DashLookOf)
+	Dash.SetFont("s9 w400 cDefault", "Segoe UI")
 	Dash.Add("Radio", "x12 y62 w110 h24 +0x1000 Group Checked vDeckView0", "Hand && enemies").OnEvent("Click", DashGLabel.Bind(DeckViewClick, "Normal"))
 	Loop 6
 		{
 		dx := 126 + (A_Index - 1) * 96
 		Dash.Add("Radio", "x" dx " y62 w92 h24 +0x1000 Hidden vDeckView" A_Index, "Deck " A_Index).OnEvent("Click", DashGLabel.Bind(DeckViewClick, "Normal"))
 		}
+	Dash.SetFont("cDCDCDC")
 	Dash.Add("Button", "x704 y62 w72 h24 vDeckAddBtn", "+ Deck").OnEvent("Click", DashGLabel.Bind(DeckAddClick, "Normal"))
-	Dash.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-	Dash.Add("Text", "x12 y100 w630 h16 vDashHandHead", "YOUR HAND - nothing read yet (once a round in battle)")
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
+	Dash.Add("Text", "x12 y100 w630 h16 vDashHandHead", "Your hand - nothing read yet (once a round in battle)")
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
 	Dash.Add("Button", "x646 y94 w130 h24 vDashLearnBtn", "Learn every card").OnEvent("Click", DashGLabel.Bind(DashLearnAll, "Normal"))
-	Dash.SetFont("s8 w400 cDADADA", "Segoe UI")
+	Dash.SetFont("s8 w400 cDCDCDC", "Segoe UI")
 	Loop 7
 		{
 		cx := 12 + (A_Index - 1) * 72
 		Dash.Add("Picture", "x" cx " y122 w58 h97 Hidden vDashCardPic" A_Index)
 		Dash.Add("Text", "x" cx " y221 w66 h28 Hidden vDashCardTxt" A_Index)
 		}
-	Dash.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-	Dash.Add("Text", "x12 y258 w760 h16 vDashFoeHead", "ENEMIES - nothing yet (each battle round, with Settings > Predict the enemies' spells on)")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
-	lv := Dash.Add("ListView", "x12 y278 w760 h514 vDashFoeList NoSort -Multi Background111317 cDADADA", ["Enemy", "Spell", "This round", "Pips, what it does", "This battle", "Seen (all battles)"])
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
+	Dash.Add("Text", "x12 y258 w760 h16 vDashFoeHead", "Enemies - nothing yet (each battle round, with Settings > Predict the enemies' spells on)")
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	lv := Dash.Add("ListView", "x12 y278 w760 h514 vDashFoeList NoSort -Multi -E0x200 +Border Background242424 cDCDCDC", ["Enemy", "Spell", "This round", "Pips, what it does", "This battle", "Seen (all battles)"])
 	lv.ModifyCol(1, 130), lv.ModifyCol(2, 170), lv.ModifyCol(3, 76), lv.ModifyCol(4, 186), lv.ModifyCol(5, 84), lv.ModifyCol(6, 96)
 	;(a deck's view: what it is, what it's for, its damage, and the settings it has of its own - hidden till one's picked)
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
 	Dash.Add("Text", "x12 y101 w44 h18 Hidden vDeckFNameT", "Name")
-	Dash.SetFont("s9 w400 cF2F2F2", "Segoe UI")
-	Dash.Add("Edit", "x58 y98 w180 h22 Limit30 Hidden Background111317 vDeckFName")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
+	Dash.Add("Edit", "x58 y98 w180 h22 Limit30 Hidden Background242424 vDeckFName")
 	Dash.Add("Text", "x250 y101 w48 h18 Hidden vDeckFSchoolT", "School")
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
-	Dash.Add("DropDownList", "x300 y98 w90 Hidden Background111317 vDeckFSchool", ["any", "storm", "fire", "myth", "balance", "ice", "life", "death"])
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
+	Dash.Add("DropDownList", "x300 y98 w90 Hidden Background242424 vDeckFSchool", ["any", "storm", "fire", "myth", "balance", "ice", "life", "death"])
 	Dash.Add("Text", "x402 y101 w96 h18 Hidden vDeckFSetT", "Equipment Set")
-	Dash.SetFont("s9 w400 cF2F2F2", "Segoe UI")
-	Dash.Add("Edit", "x498 y98 w30 h22 Number Limit1 Hidden Background111317 vDeckFSet")
-	Dash.SetFont("s9 w400 c9AA0A6", "Segoe UI")
+	Dash.Add("Edit", "x498 y98 w30 h22 Number Limit1 Hidden Background242424 vDeckFSet")
+	Dash.SetFont("s9 w400 cA8A8A8", "Segoe UI")
 	Dash.Add("Text", "x534 y101 w240 h18 Hidden vDeckFSetN", "(its Ctrl+1-9 puts its in-game deck on; 0: none)")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
 	Dash.Add("Text", "x12 y131 w64 h18 Hidden vDeckFWhenT", "Used for")
+	Dash.SetFont("cDefault")
 	Dash.Add("Checkbox", "x78 y130 w104 h20 Hidden vDeckFWDefault", "anything else")
 	Dash.Add("Checkbox", "x186 y130 w104 h20 Hidden vDeckFWCollect", "collect goals")
 	Dash.Add("Checkbox", "x294 y130 w112 h20 Hidden vDeckFWBoss", "bosses (" HkText("boss") ")")
-	Dash.Add("Checkbox", "x410 y130 w104 h20 Hidden vDeckFWDungeon", "dungeon runs")
-	Dash.Add("Checkbox", "x518 y130 w104 h20 Hidden vDeckFWFarm", "farming (loop)")
+	;(the last two a little wider than they were: their words and the switch before them up to the next one, and up to
+	;Priority)
+	Dash.Add("Checkbox", "x410 y130 w108 h20 Hidden vDeckFWDungeon", "dungeon runs")
+	Dash.Add("Checkbox", "x518 y130 w112 h20 Hidden vDeckFWFarm", "farming (loop)")
+	Dash.SetFont("cDCDCDC")
 	Dash.Add("Text", "x630 y131 w48 h18 Hidden vDeckFPriT", "Priority")
-	Dash.SetFont("s9 w400 cF2F2F2", "Segoe UI")
-	Dash.Add("Edit", "x680 y128 w40 h22 Number Limit3 Hidden Background111317 vDeckFPri")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
+	Dash.Add("Edit", "x680 y128 w40 h22 Number Limit3 Hidden Background242424 vDeckFPri")
+	Dash.SetFont("cDefault")
 	Dash.Add("Checkbox", "x12 y160 w360 h20 Hidden vDeckFPin", "Use this deck now, whatever's ahead (pinned)")
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
+	Dash.SetFont("cDCDCDC")
 	;(your in-game decks read from the game's memory and made into decks here - Decks.ahk DeckLearnGame)
 	Dash.Add("Button", "x380 y157 w94 h24 Hidden vDeckGameBtn", "From game").OnEvent("Click", DashGLabel.Bind(DeckGameClick, "Normal"))
 	Dash.Add("Button", "x480 y157 w90 h24 Hidden vDeckFSave", "Save").OnEvent("Click", DashGLabel.Bind(DeckSaveClick, "Normal"))
@@ -230,14 +235,12 @@ DashInit()
 	Dash.Add("Button", "x672 y157 w90 h24 Hidden vDeckFDel", "Delete").OnEvent("Click", DashGLabel.Bind(DeckDelClick, "Normal"))
 	Dash.SetFont("s9 w400 cB9E2B9", "Consolas")
 	Dash.Add("Text", "x12 y188 w760 h44 Hidden vDeckFDmg")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
-	lv := Dash.Add("ListView", "x12 y236 w760 h470 Hidden vDeckFList AltSubmit -Multi NoSort Background111317 cDADADA", ["Setting", "This deck", "Everywhere else", "Key"])
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	lv := Dash.Add("ListView", "x12 y236 w760 h470 Hidden vDeckFList AltSubmit -Multi NoSort -E0x200 +Border Background242424 cDCDCDC", ["Setting", "This deck", "Everywhere else", "Key"])
 	lv.OnNotify(-101, DashLvItem.Bind(DeckListEvent))
 	lv.ModifyCol(1, 360), lv.ModifyCol(2, 170), lv.ModifyCol(3, 200), lv.ModifyCol(4, 0)
 	Dash.Add("Text", "x12 y715 w128 h18 Hidden vDeckFValT", "Value for this deck:")
-	Dash.SetFont("s9 w400 cF2F2F2", "Segoe UI")
-	Dash.Add("Edit", "x142 y712 w70 h22 Hidden Background111317 vDeckFVal")
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
+	Dash.Add("Edit", "x142 y712 w70 h22 Hidden Background242424 vDeckFVal")
 	Dash.Add("Button", "x218 y711 w60 h24 Hidden vDeckFValSet", "Set").OnEvent("Click", DashGLabel.Bind(DeckValSet, "Normal"))
 	Dash.Add("Button", "x284 y711 w150 h24 Hidden vDeckFValClear", "Not set by this deck").OnEvent("Click", DashGLabel.Bind(DeckValClear, "Normal"))
 	Dash.SetFont("s9 w400 cB9E2B9", "Segoe UI")
@@ -245,11 +248,11 @@ DashInit()
 	;The Network tab: every bot on your home network (Network.ahk) - pick one: its log and its game; the buttons send it
 	;a command (with the network PIN)
 	tabs.UseTab(5)
-	Dash.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-	Dash.Add("Text", "x12 y68 w400 h16", "BOTS ON YOUR NETWORK")
-	Dash.SetFont("s9 w400 c9AA0A6", "Segoe UI")
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
+	Dash.Add("Text", "x12 y68 w400 h16", "Bots on your network")
+	Dash.SetFont("s9 w400 cA8A8A8", "Segoe UI")
 	Dash.Add("Text", "x12 y88 w760 h32 vNetHelp", "Every PC on your home network running the bot with Settings > NETWORK > neton. Pick one to see its log and its game. The buttons need the network PIN, the same on both PCs (Settings: netpin); Play for me can only be switched off from here.")
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
 	Dash.Add("Button", "x12 y124 w80 h26 vNetOnBtn", "Bot on").OnEvent("Click", DashGLabel.Bind(DashNetOn, "Normal"))
 	Dash.Add("Button", "x98 y124 w80 h26 vNetOffBtn", "Bot off").OnEvent("Click", DashGLabel.Bind(DashNetOff, "Normal"))
 	Dash.Add("Button", "x184 y124 w120 h26 vNetPfmBtn", "Play for me off").OnEvent("Click", DashGLabel.Bind(DashNetPfm, "Normal"))
@@ -257,47 +260,47 @@ DashInit()
 	Dash.Add("Button", "x396 y124 w80 h26 vNetRefreshBtn", "Refresh").OnEvent("Click", DashGLabel.Bind(DashNetRefresh, "Normal"))
 	Dash.SetFont("s9 w400 cB9E2B9", "Consolas")
 	Dash.Add("Text", "x12 y156 w760 h30 vNetStatus", "Network: off (Settings > NETWORK > neton)")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
-	lv := Dash.Add("ListView", "x12 y190 w760 h150 vNetList AltSubmit -Multi Background111317 cDADADA", ["PC", "Version", "Wizard", "Zone", "Bot", "Play for me", "Doing", "Health", "Mana", "Deaths", "Seen", "Id"])
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	lv := Dash.Add("ListView", "x12 y190 w760 h150 vNetList AltSubmit -Multi -E0x200 +Border Background242424 cDCDCDC", ["PC", "Version", "Wizard", "Zone", "Bot", "Play for me", "Doing", "Health", "Mana", "Deaths", "Seen", "Id"])
 	lv.OnNotify(-101, DashLvItem.Bind(DashNetListEvent))
 	lv.ModifyCol(1, 110), lv.ModifyCol(2, 58), lv.ModifyCol(3, 110), lv.ModifyCol(4, 130), lv.ModifyCol(5, 52), lv.ModifyCol(6, 72)
 	lv.ModifyCol(7, 96), lv.ModifyCol(8, 74), lv.ModifyCol(9, 60), lv.ModifyCol(10, 54), lv.ModifyCol(11, 60), lv.ModifyCol(12, 0)
-	Dash.SetFont("s8 w400 cDADADA", "Consolas")
-	;(v1: a read-only Edit took the window's colour, not the controls' - measured with both interpreters)
-	Dash.Add("Edit", "x12 y348 w380 h440 ReadOnly -Wrap +HScroll +VScroll Background1B1D22 vNetLog")
+	Dash.SetFont("s8 w400 cDCDCDC", "Consolas")
+	;(the other bot's log: dark as the Bot tab's log - no frame, Windows' dark scroll bars: DashLookOf)
+	Dash.Add("Edit", "x12 y348 w380 h440 ReadOnly -Wrap +HScroll +VScroll -E0x200 Background242424 vNetLog")
 	Dash.Add("Picture", "x400 y348 w372 h210 vNetPic")
-	Dash.SetFont("s9 w400 c9AA0A6", "Segoe UI")
+	Dash.SetFont("s9 w400 cA8A8A8", "Segoe UI")
 	Dash.Add("Text", "x400 y564 w372 h60 vNetPicNote", "Pick a bot to see its log and its game.")
 	;The Keys tab: every action's key - yours to change (Hotkeys.ahk)
 	tabs.UseTab(6)
-	Dash.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-	Dash.Add("Text", "x12 y68 w400 h16", "KEYS")
-	Dash.SetFont("s9 w400 c9AA0A6", "Segoe UI")
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
+	Dash.Add("Text", "x12 y68 w400 h16", "Keys")
+	Dash.SetFont("s9 w400 cA8A8A8", "Segoe UI")
 	Dash.Add("Text", "x12 y88 w760 h32 vKeyHelp", "Pick an action and click Change (or double-click it), then press the new key - with Ctrl, Alt, Shift or Windows if you like. Keys the bot presses in the game (W A S D, X, Space, Ctrl+O, Ctrl+1-9, F13-F24) and plain letters can't be taken.")
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
 	Dash.Add("Button", "x12 y124 w90 h26 vKeyChangeBtn", "Change...").OnEvent("Click", DashGLabel.Bind(KeyChangeClick, "Normal"))
 	Dash.Add("Button", "x108 y124 w90 h26 vKeyDefaultBtn", "Its default").OnEvent("Click", DashGLabel.Bind(KeyDefaultClick, "Normal"))
 	Dash.Add("Button", "x204 y124 w90 h26 vKeyNoneBtn", "No key").OnEvent("Click", DashGLabel.Bind(KeyNoneClick, "Normal"))
 	Dash.Add("Button", "x300 y124 w110 h26 vKeyAllBtn", "All to defaults").OnEvent("Click", DashGLabel.Bind(KeyAllClick, "Normal"))
 	Dash.SetFont("s9 w400 cB9E2B9", "Consolas")
 	Dash.Add("Text", "x12 y156 w760 h30 vKeyStatus")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
-	lv := Dash.Add("ListView", "x12 y190 w760 h598 vKeyList AltSubmit -Multi Background111317 cDADADA", ["Action", "Key", "Default", "Works", "Id"])
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	lv := Dash.Add("ListView", "x12 y190 w760 h598 vKeyList AltSubmit -Multi -E0x200 +Border Background242424 cDCDCDC", ["Action", "Key", "Default", "Works", "Id"])
 	lv.OnEvent("DoubleClick", DashGLabel.Bind(KeyListEvent, "DoubleClick"))
 	lv.ModifyCol(1, 330), lv.ModifyCol(2, 130), lv.ModifyCol(3, 150), lv.ModifyCol(4, 140), lv.ModifyCol(5, 0)
 	;The Battles tab: every card cast in a battle, round by round - yours, your party's, the enemies' (DashBhFill: the
 	;helper's /bhist, vision\battlehist.py, from the battle recorder's files)
 	tabs.UseTab(7)
-	Dash.SetFont("s9 w600 c8AB4F8", "Segoe UI")
-	Dash.Add("Text", "x12 y68 w400 h16", "CARDS CAST IN BATTLE")
-	Dash.SetFont("s9 w400 c9AA0A6", "Segoe UI")
+	Dash.SetFont("s9 w600 cDCDCDC", "Segoe UI")
+	Dash.Add("Text", "x12 y68 w400 h16", "Cards cast in battle")
+	Dash.SetFont("s9 w400 cA8A8A8", "Segoe UI")
 	Dash.Add("Text", "x12 y88 w760 h32 vBhHelp", "Every card cast, round by round - yours, your party's and the enemies' - with its targets and what it did. This battle follows the one you're in after each round; pick an earlier one from today or yesterday. From the battle recorder (Settings: battlerec).")
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
-	Dash.Add("DropDownList", "x12 y124 w560 vBhPick Choose1", ["This battle (live)"]).OnEvent("Change", DashGLabel.Bind(DashBhPick, "Normal"))
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	Dash.Add("DropDownList", "x12 y124 w560 Background242424 vBhPick Choose1", ["This battle (live)"]).OnEvent("Change", DashGLabel.Bind(DashBhPick, "Normal"))
 	Dash.SetFont("s9 w400 cB9E2B9", "Consolas")
 	Dash.Add("Text", "x12 y156 w760 h30 vBhStatus", "Nothing read yet - shown while this tab is open")
-	Dash.SetFont("s9 w400 cDADADA", "Segoe UI")
-	lv := Dash.Add("ListView", "x12 y190 w760 h598 vBhList -Multi NoSortHdr Background111317 cDADADA", ["Round", "Who", "Card", "Pips", "Target", "What it did"])
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
+	lv := Dash.Add("ListView", "x12 y190 w760 h598 vBhList -Multi NoSortHdr -E0x200 +Border Background242424 cDCDCDC", ["Round", "Who", "Card", "Pips", "Target", "What it did"])
 	lv.ModifyCol(1, 50), lv.ModifyCol(2, 130), lv.ModifyCol(3, 140), lv.ModifyCol(4, 70), lv.ModifyCol(5, 140), lv.ModifyCol(6, 210)
 	tabs.UseTab()
 	;The Play for me button, on every tab - the tab row's right end (DashGuiSize keeps it there), not the heading's
@@ -309,9 +312,11 @@ DashInit()
 	play.OnEvent("Click", DashGLabel.Bind(DashPlayToggle, "Normal"))
 	;(v1: a Text's gLabel ran for a double-click too - A_GuiEvent DoubleClick)
 	play.OnEvent("DoubleClick", DashGLabel.Bind(DashPlayToggle, "DoubleClick"))
-	Dash.SetFont("s9 w400 c000000", "Segoe UI")
+	Dash.SetFont("s9 w400 cDCDCDC", "Segoe UI")
 	;(the menu bar: after the last control, before the window's minimum size - DashApplyView - and its first show)
 	DashMenuMake()
+	;(the Settings window's look on every control, the tab row and the menu bar: before the window's first shown)
+	DashLook()
 	;(the log so far: the lines written before the window was made)
 	earlier := V1FileRead(A_ScriptDir "\debug.log")
 	if (earlier != "")
@@ -414,6 +419,411 @@ DashKeysChanged()
 DashFrontShow(frontOn)
 	{
 	DashMenuTicks()
+	}
+
+;---- The window's look: the Settings window's (Settings.ahk "The window's look" - GIMP's dark theme) ----
+
+;The dashboard drawn as the Settings window is (you asked, 2026-11-30 - nothing does anything new, nothing moved but the
+;Dungeons tab's "Keep away from mobs" switch, 40 to the left so its words fit, and two of a deck's a little wider): every
+;control (DashLookOf), its row of tabs drawn by the window itself (DashTabProc), its menu bar dark (DashFrameProc) and the
+;menus dark (DashDarkMenus). Once, by DashInit, after the menu bar's made and before the window's first shown. What
+;Windows can't do here (an older Windows) is left as it was - nothing said, no box
+DashLook()
+	{
+	static tabCb := CallbackCreate(DashTabProc, "F", 6), frameCb := CallbackCreate(DashFrameProc, "F", 6)
+	DashDarkMenus()
+	DashLookOf(Dash)
+	for hwnd, dlCtl in Dash
+		if (dlCtl is Gui.Tab)
+			DashSubclass(hwnd, tabCb, 0)
+	DashSubclass(DashHwnd, frameCb, 0)
+	}
+
+;A window's controls (gui: the dashboard, its Log colours window) drawn as the Settings window's: each button - and each
+;push-like radio button - by Settings.ahk CfgDrawButton, each check box as a switch with its words after it
+;(CfgDrawSwitch: it must be made in the default colour - one of its own takes Windows' theme, and that drawing, off it);
+;the boxes and lists in Windows' dark themes - a one-line box's or list's frame and arrow DarkMode_CFD, a log's and a
+;list's scroll bars DarkMode_Explorer -, each list's header dark with light words (DashListProc), each drop-down list's
+;list, dropped down, dark too (DashDropList)
+DashLookOf(gui)
+	{
+	static listCb := CallbackCreate(DashListProc, "F", 6)
+	for hwnd, dlCtl in gui
+		{
+		dlType := dlCtl.Type
+		if (dlType = "Button" || (dlType = "Radio" && (ControlGetStyle(hwnd) & 0x1000)))
+			dlCtl.OnNotify(-12, CfgDrawButton)
+		else if (dlType = "Checkbox")
+			dlCtl.OnNotify(-12, CfgDrawSwitch)
+		else if (dlType = "Edit")
+			CfgTheme(hwnd, (ControlGetStyle(hwnd) & 0x4) ? "DarkMode_Explorer" : "DarkMode_CFD")
+		else if (dlType = "DDL")
+			{
+			CfgTheme(hwnd, "DarkMode_CFD")
+			DashDropList(hwnd)
+			}
+		else if (dlType = "UpDown" || dlType = "Custom")
+			CfgTheme(hwnd, "DarkMode_Explorer")
+		else if (dlType = "ListView")
+			{
+			CfgTheme(hwnd, "DarkMode_Explorer")
+			;(its header: LVM_GETHEADER)
+			dlHead := SendMessage(0x101F, 0, 0, dlCtl)
+			if (dlHead)
+				{
+				CfgTheme(dlHead, "DarkMode_ItemsView")
+				DashSubclass(hwnd, listCb, dlHead)
+				}
+			}
+		}
+	}
+
+;Every menu the bot shows dark - the menu bar's, the tray menu, the Spells tab's: Windows 10 and 11 draw dark menus for
+;a program that asks - uxtheme's ordinal 135, SetPreferredAppMode(ForceDark) from 1903 (build 18362) on,
+;AllowDarkModeForApp(true) on 1809 (17763: dark only while Windows' own apps are) - and ordinal 136, FlushMenuThemes,
+;puts it in use. Older Windows, or a uxtheme without them: the light menus, nothing said
+DashDarkMenus()
+	{
+	try
+		{
+		dmBuild := Integer(StrSplit(A_OSVersion, ".")[3])
+		if (dmBuild < 17763)
+			return
+		dmUx := DllCall("GetModuleHandle", "Str", "uxtheme", "Ptr")
+		if (!dmUx)
+			dmUx := DllCall("LoadLibrary", "Str", "uxtheme", "Ptr")
+		dmMode := dmUx ? DllCall("GetProcAddress", "Ptr", dmUx, "Ptr", 135, "Ptr") : 0
+		dmFlush := dmUx ? DllCall("GetProcAddress", "Ptr", dmUx, "Ptr", 136, "Ptr") : 0
+		if (!dmMode || !dmFlush)
+			return
+		DllCall(dmMode, "Int", dmBuild >= 18362 ? 2 : 1, "Int")
+		DllCall(dmFlush)
+		}
+	}
+
+;A window subclassed for its drawing (hwnd, its callback cb, ref: what the callback is handed - SetWindowSubclass), and
+;each one remembered; DashSubclass() takes them all off again - as the bot exits (DashOnExit), before its windows go
+DashSubclass(hwnd := 0, cb := 0, ref := 0)
+	{
+	static on := []
+	if (hwnd)
+		{
+		;(the ones whose window has gone - a Spells cell's list, closed; a Settings window's - forgotten: no list growing
+		;all day, nothing to take off at the end)
+		dsLive := []
+		for each, dsOne in on
+			if (DllCall("IsWindow", "Ptr", dsOne[1]))
+				dsLive.Push(dsOne)
+		on := dsLive
+		if (DllCall("comctl32\SetWindowSubclass", "Ptr", hwnd, "Ptr", cb, "UPtr", 1, "UPtr", ref))
+			on.Push([hwnd, cb])
+		return
+		}
+	for each, dsOne in on
+		DllCall("comctl32\RemoveWindowSubclass", "Ptr", dsOne[1], "Ptr", dsOne[2], "UPtr", 1)
+	on := []
+	}
+
+;(the subclasses' callbacks - DashTabProc, DashFrameProc, DashListProc, DashComboProc - are fast ones, CallbackCreate's
+;"F": they run inside whatever thread Windows calls them from, even one that's Critical - a monitor (OnMessage) is
+;skipped then, and a tab, the menu bar, a header or a dropped list would be drawn light. No thread of their own: they
+;touch no ErrorLevel, and put Windows' last error (A_LastError) back as it was before they return)
+
+;The tab row (the Tab3's tab control, subclassed - DashLook): drawn by the window itself, as the Settings window's
+;buttons - each tab a rounded button on the window's grey, the one picked lighter with light words and a lighter rim (blue
+;with the keyboard's focus), the others darker with grey words, a little lighter under the mouse - off the screen first,
+;then at once: no flicker. Windows' own drawing (its 3-D button edges and AutoHotkey's owner-drawn words) is never done;
+;everything else is the tab control's own
+DashTabProc(hwnd, msg, wParam, lParam, id, ref)
+	{
+	static hot := -1
+	msg &= 0xFFFFFFFF
+	dtErr := A_LastError
+	try
+		{
+		;(WM_PAINT: its row drawn - into the DC it's given, when it's given one, as for WM_PRINTCLIENT; WM_ERASEBKGND:
+		;nothing - WM_PAINT covers it)
+		if (msg = 0xF && !wParam)
+			{
+			dtPs := Buffer(A_PtrSize = 8 ? 72 : 64, 0)
+			dtDc := DllCall("BeginPaint", "Ptr", hwnd, "Ptr", dtPs, "Ptr")
+			DashTabPaint(hwnd, dtDc, hot)
+			DllCall("EndPaint", "Ptr", hwnd, "Ptr", dtPs)
+			A_LastError := dtErr
+			return 0
+			}
+		if (msg = 0x318 || msg = 0xF)
+			{
+			DashTabPaint(hwnd, wParam, hot)
+			A_LastError := dtErr
+			return 0
+			}
+		if (msg = 0x14)
+			{
+			A_LastError := dtErr
+			return 1
+			}
+		;(WM_MOUSEMOVE: the tab under the mouse - TCM_HITTEST - lighter; WM_MOUSELEAVE, asked for with TrackMouseEvent: none)
+		if (msg = 0x200 || msg = 0x2A3)
+			{
+			dtNow := -1
+			if (msg = 0x200)
+				{
+				dtHit := Buffer(12, 0), NumPut("Int", (lParam << 48) >> 48, "Int", (lParam << 32) >> 48, dtHit)
+				dtNow := SendMessage(0x130D, 0, dtHit.Ptr, hwnd)
+				dtNow := dtNow > 0x7FFFFFFF ? -1 : dtNow
+				dtTme := Buffer(A_PtrSize = 8 ? 24 : 16, 0)
+				NumPut("UInt", dtTme.Size, "UInt", 2, dtTme), NumPut("Ptr", hwnd, dtTme, 8)
+				DllCall("TrackMouseEvent", "Ptr", dtTme)
+				}
+			if (dtNow != hot)
+				{
+				hot := dtNow
+				DllCall("InvalidateRect", "Ptr", hwnd, "Ptr", 0, "Int", 0)
+				}
+			}
+		}
+	dtRes := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "Ptr", wParam, "Ptr", lParam, "Ptr")
+	A_LastError := dtErr
+	return dtRes
+	}
+
+;The tab row drawn on dc (DashTabProc): its band above the tabs' inside (TCM_ADJUSTRECT) - the inside is the Tab3's own
+;window -, each tab (TCM_GETITEMRECT, its words TCM_GETITEMW) in the tab control's font; hot: the tab under the mouse (-1
+;none). Never over a window beside it that's in the band (the Play for me bar at the row's right end, the Tab3's own
+;window): the tab control is above them (made first), so each one's left out of the drawing - ExcludeClipRect
+DashTabPaint(hwnd, dc, hot)
+	{
+	rc := Buffer(16, 0)
+	DllCall("GetClientRect", "Ptr", hwnd, "Ptr", rc)
+	w := NumGet(rc, 8, "Int"), h := NumGet(rc, 12, "Int")
+	SendMessage(0x1328, 0, rc.Ptr, hwnd)
+	bandH := Max(1, Min(h, NumGet(rc, 4, "Int")))
+	;(dc's clipping put back as it was at the end - SaveDC, RestoreDC: a WM_PRINTCLIENT's DC is the caller's)
+	saved := DllCall("SaveDC", "Ptr", dc, "Int")
+	;(GW_CHILD of its window, then GW_HWNDNEXT: each one beside it, shown, in the band - its place in the tab control's)
+	other := DllCall("GetWindow", "Ptr", DllCall("GetParent", "Ptr", hwnd, "Ptr"), "UInt", 5, "Ptr")
+	while (other)
+		{
+		if (other != hwnd && DllCall("IsWindowVisible", "Ptr", other))
+			{
+			DllCall("GetWindowRect", "Ptr", other, "Ptr", rc)
+			DllCall("MapWindowPoints", "Ptr", 0, "Ptr", hwnd, "Ptr", rc, "UInt", 2)
+			l := NumGet(rc, 0, "Int"), t := NumGet(rc, 4, "Int"), r := NumGet(rc, 8, "Int"), b := NumGet(rc, 12, "Int")
+			if (r > 0 && l < w && b > 0 && t < bandH)
+				DllCall("ExcludeClipRect", "Ptr", dc, "Int", l, "Int", t, "Int", r, "Int", b)
+			}
+		other := DllCall("GetWindow", "Ptr", other, "UInt", 2, "Ptr")
+		}
+	n := SendMessage(0x1304, 0, 0, hwnd), sel := SendMessage(0x130B, 0, 0, hwnd)
+	;(the keyboard's focus on the tabs, when Windows shows focus - WM_QUERYUISTATE's UISF_HIDEFOCUS not set)
+	focus := DllCall("GetFocus", "Ptr") = hwnd && !(SendMessage(0x129, 0, 0, hwnd) & 1)
+	mdc := DllCall("CreateCompatibleDC", "Ptr", dc, "Ptr")
+	bm := DllCall("CreateCompatibleBitmap", "Ptr", dc, "Int", w, "Int", bandH, "Ptr")
+	oldBm := DllCall("SelectObject", "Ptr", mdc, "Ptr", bm, "Ptr")
+	;(the window's grey first, edge to edge - GDI's FillRect: GDI+'s smoothed one leaves its outer pixels half done)
+	NumPut("Int", 0, "Int", 0, "Int", w, "Int", bandH, rc)
+	br := DllCall("CreateSolidBrush", "UInt", 0x3C3C3C, "Ptr")
+	DllCall("FillRect", "Ptr", mdc, "Ptr", rc, "Ptr", br)
+	DllCall("DeleteObject", "Ptr", br)
+	g := CfgCanvas(mdc)
+	Loop n
+		{
+		SendMessage(0x130A, A_Index - 1, rc.Ptr, hwnd)
+		l := NumGet(rc, 0, "Int"), t := NumGet(rc, 4, "Int"), r := NumGet(rc, 8, "Int"), b := NumGet(rc, 12, "Int")
+		on := A_Index - 1 = sel
+		CfgRoundRect(g, l + 0.5, t + 0.5, r - l - 1, b - t - 1, CfgPx(4), on ? 0xFF373737 : A_Index - 1 = hot ? 0xFF333333 : 0xFF2A2A2A
+			, on ? (focus ? 0xFF8AB4F8 : 0xFF7A7A7A) : 0xFF2A2A2A)
+		}
+	DllCall("gdiplus\GdipDeleteGraphics", "Ptr", g)
+	;(the words: TCITEMW - TCIF_TEXT, its buffer and size; DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_HIDEPREFIX)
+	words := Buffer(512, 0), item := Buffer(A_PtrSize = 8 ? 40 : 28, 0)
+	oldFont := DllCall("SelectObject", "Ptr", mdc, "Ptr", SendMessage(0x31, 0, 0, hwnd), "Ptr")
+	DllCall("SetBkMode", "Ptr", mdc, "Int", 1)
+	Loop n
+		{
+		NumPut("UInt", 1, item, 0), NumPut("Ptr", words.Ptr, item, A_PtrSize = 8 ? 16 : 12), NumPut("Int", 255, item, A_PtrSize = 8 ? 24 : 16)
+		NumPut("UShort", 0, words, 0)
+		SendMessage(0x133C, A_Index - 1, item.Ptr, hwnd)
+		SendMessage(0x130A, A_Index - 1, rc.Ptr, hwnd)
+		DllCall("SetTextColor", "Ptr", mdc, "UInt", A_Index - 1 = sel ? 0xDCDCDC : 0xA8A8A8)
+		DllCall("DrawTextW", "Ptr", mdc, "Ptr", words, "Int", -1, "Ptr", rc, "UInt", 0x100025)
+		}
+	DllCall("SelectObject", "Ptr", mdc, "Ptr", oldFont)
+	DllCall("BitBlt", "Ptr", dc, "Int", 0, "Int", 0, "Int", w, "Int", bandH, "Ptr", mdc, "Int", 0, "Int", 0, "UInt", 0xCC0020)
+	DllCall("SelectObject", "Ptr", mdc, "Ptr", oldBm)
+	DllCall("DeleteObject", "Ptr", bm)
+	DllCall("DeleteDC", "Ptr", mdc)
+	if (saved)
+		DllCall("RestoreDC", "Ptr", dc, "Int", saved)
+	}
+
+;The dashboard's own window (subclassed - DashLook): its menu bar drawn dark. Windows' themed menu bar asks the window to
+;draw it - WM_UAHDRAWMENU the bar, WM_UAHDRAWMENUITEM each item: undocumented, as adzm's win32-darkmode (UAHMenuBar.h)
+;has them - and the light line it draws under the bar is painted over after its frame is drawn (WM_NCPAINT,
+;WM_NCACTIVATE). Every other message the window's own
+DashFrameProc(hwnd, msg, wParam, lParam, id, ref)
+	{
+	msg &= 0xFFFFFFFF
+	dfErr := A_LastError
+	try
+		{
+		if (msg = 0x91 || msg = 0x92)
+			{
+			dfRes := DashMenuBarDraw(hwnd, msg, lParam)
+			if (dfRes)
+				{
+				A_LastError := dfErr
+				return 1
+				}
+			}
+		else if (msg = 0x85 || msg = 0x86)
+			{
+			dfRes := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "Ptr", wParam, "Ptr", lParam, "Ptr")
+			DashMenuBarLine(hwnd)
+			A_LastError := dfErr
+			return dfRes
+			}
+		}
+	dfRes := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "Ptr", wParam, "Ptr", lParam, "Ptr")
+	A_LastError := dfErr
+	return dfRes
+	}
+
+;The menu bar (msg WM_UAHDRAWMENU - lParam a UAHMENU: its menu, its DC) or one of its items (WM_UAHDRAWMENUITEM - a
+;DRAWITEMSTRUCT - its state, rectangle -, then the UAHMENU, then the item's place) drawn on the window's grey: an item's
+;words light - grey when it's greyed out -, a lighter grey under the mouse, darker while its menu is open; its &letter
+;underlined only while Windows shows them (ODS_NOACCEL). In the font Windows has put in the item's DC - its menu font as it
+;is now, the one it measured the bar's items in: a font of its own, made once, would stay the old one after Windows' text
+;size is changed while the bot runs. True when drawn
+DashMenuBarDraw(hwnd, msg, lParam)
+	{
+	x64 := A_PtrSize = 8
+	if (msg = 0x91)
+		{
+		rc := Buffer(16, 0)
+		if (!DashMenuBarRect(hwnd, rc))
+			return false
+		br := DllCall("CreateSolidBrush", "UInt", 0x3C3C3C, "Ptr")
+		DllCall("FillRect", "Ptr", NumGet(lParam, A_PtrSize, "Ptr"), "Ptr", rc, "Ptr", br)
+		DllCall("DeleteObject", "Ptr", br)
+		return true
+		}
+	st := NumGet(lParam, 16, "UInt"), menu := NumGet(lParam, x64 ? 64 : 48, "Ptr"), dc := NumGet(lParam, x64 ? 72 : 52, "Ptr")
+	pos := NumGet(lParam, x64 ? 88 : 60, "Int")
+	rc := Buffer(16, 0)
+	DllCall("RtlMoveMemory", "Ptr", rc, "Ptr", lParam + (x64 ? 40 : 28), "Ptr", 16)
+	words := Buffer(512, 0)
+	n := DllCall("GetMenuStringW", "Ptr", menu, "UInt", pos, "Ptr", words, "Int", 255, "UInt", 0x400, "Int")
+	;(ODS_SELECTED: its menu open; ODS_HOTLIGHT: under the mouse; ODS_GRAYED, ODS_DISABLED)
+	br := DllCall("CreateSolidBrush", "UInt", (st & 0x1) ? 0x2B2B2B : (st & 0x40) ? 0x4A4A4A : 0x3C3C3C, "Ptr")
+	DllCall("FillRect", "Ptr", dc, "Ptr", rc, "Ptr", br)
+	DllCall("DeleteObject", "Ptr", br)
+	DllCall("SetBkMode", "Ptr", dc, "Int", 1)
+	DllCall("SetTextColor", "Ptr", dc, "UInt", (st & 0x6) ? 0x7A7A7A : 0xDCDCDC)
+	DllCall("DrawTextW", "Ptr", dc, "Ptr", words, "Int", n, "Ptr", rc, "UInt", 0x25 | ((st & 0x100) ? 0x100000 : 0))
+	return true
+	}
+
+;The menu bar's rectangle (GetMenuBarInfo: on the screen) in the window's own coordinates, into rc; false when it has none
+DashMenuBarRect(hwnd, rc)
+	{
+	mbi := Buffer(A_PtrSize = 8 ? 48 : 32, 0), NumPut("UInt", mbi.Size, mbi, 0)
+	if (!DllCall("GetMenuBarInfo", "Ptr", hwnd, "Int", -3, "Int", 0, "Ptr", mbi))
+		return false
+	wr := Buffer(16, 0)
+	DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", wr)
+	wx := NumGet(wr, 0, "Int"), wy := NumGet(wr, 4, "Int")
+	NumPut("Int", NumGet(mbi, 4, "Int") - wx, "Int", NumGet(mbi, 8, "Int") - wy, "Int", NumGet(mbi, 12, "Int") - wx, "Int", NumGet(mbi, 16, "Int") - wy, rc)
+	return true
+	}
+
+;The 1-pixel light line Windows draws under a menu bar (between it and the window's inside) painted the window's grey
+DashMenuBarLine(hwnd)
+	{
+	rc := Buffer(16, 0)
+	if (!DashMenuBarRect(hwnd, rc))
+		return
+	DllCall("GetClientRect", "Ptr", hwnd, "Ptr", rc)
+	DllCall("MapWindowPoints", "Ptr", hwnd, "Ptr", 0, "Ptr", rc, "UInt", 2)
+	wr := Buffer(16, 0)
+	DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", wr)
+	top := NumGet(rc, 4, "Int") - NumGet(wr, 4, "Int")
+	line := Buffer(16, 0), NumPut("Int", NumGet(rc, 0, "Int") - NumGet(wr, 0, "Int"), "Int", top - 1, "Int", NumGet(rc, 8, "Int") - NumGet(wr, 0, "Int"), "Int", top, line)
+	dc := DllCall("GetWindowDC", "Ptr", hwnd, "Ptr")
+	br := DllCall("CreateSolidBrush", "UInt", 0x3C3C3C, "Ptr")
+	DllCall("FillRect", "Ptr", dc, "Ptr", line, "Ptr", br)
+	DllCall("DeleteObject", "Ptr", br)
+	DllCall("ReleaseDC", "Ptr", hwnd, "Ptr", dc)
+	}
+
+;A list's header in light words (the list subclassed - DashLookOf): Windows' DarkMode_ItemsView theme draws it dark, but
+;in black words. Its NM_CUSTOMDRAW, which goes to the list (ref: the header), asks for each item (CDRF_NOTIFYITEMDRAW) and
+;sets each one's words light; the rest Windows' own drawing
+DashListProc(hwnd, msg, wParam, lParam, id, ref)
+	{
+	msg &= 0xFFFFFFFF
+	dlErr := A_LastError
+	try
+		{
+		if (msg = 0x4E && lParam && NumGet(lParam, 0, "Ptr") = ref && NumGet(lParam, 2 * A_PtrSize, "Int") = -12)
+			{
+			CfgNm(&nmStage, &nmDc, &nmRc, &nmState, &nmSize)
+			dlStage := NumGet(lParam, nmStage, "UInt")
+			if (dlStage = 1)
+				{
+				A_LastError := dlErr
+				return 0x20
+				}
+			if (dlStage = 0x10001)
+				{
+				DllCall("SetTextColor", "Ptr", NumGet(lParam, nmDc, "Ptr"), "UInt", 0xDCDCDC)
+				A_LastError := dlErr
+				return 0
+				}
+			}
+		}
+	dlRes := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "Ptr", wParam, "Ptr", lParam, "Ptr")
+	A_LastError := dlErr
+	return dlRes
+	}
+
+;A drop-down list's list (hwnd: its box), dropped down, dark as its box: the list is a window of its own (COMBOBOXINFO's
+;hwndList - GetComboBoxInfo), its scroll bar Windows' DarkMode_Explorer - the box's theme isn't the list's -, its rows
+;242424 in light words (the box subclassed - DashComboProc). For the dashboard's lists (DashLookOf), a Spells cell's
+;(Spells.ahk SpCellPick) and the Settings window's
+DashDropList(hwnd)
+	{
+	static comboCb := CallbackCreate(DashComboProc, "F", 6)
+	ddCbi := Buffer(A_PtrSize = 8 ? 64 : 52, 0), NumPut("UInt", ddCbi.Size, ddCbi, 0)
+	if (!DllCall("GetComboBoxInfo", "Ptr", hwnd, "Ptr", ddCbi))
+		return
+	ddList := NumGet(ddCbi, A_PtrSize = 8 ? 56 : 48, "Ptr")
+	if (!ddList)
+		return
+	CfgTheme(ddList, "DarkMode_Explorer")
+	DashSubclass(hwnd, comboCb, ddList)
+	}
+
+;A drop-down list's box (subclassed - DashDropList; ref: its list): the colours its list asks it for -
+;WM_CTLCOLORLISTBOX, its DC and the list - 242424 with light words. AutoHotkey would answer with Windows' white: the list,
+;a window on the desktop, is no control of its. The box's own colours (lParam the box) AutoHotkey's - its Background
+DashComboProc(hwnd, msg, wParam, lParam, id, ref)
+	{
+	msg &= 0xFFFFFFFF
+	dcErr := A_LastError
+	;(its brush made the first time - after Windows' last error is kept: it's put back as it was)
+	static br := DllCall("CreateSolidBrush", "UInt", 0x242424, "Ptr")
+	if (msg = 0x134 && lParam = ref)
+		{
+		DllCall("SetTextColor", "Ptr", wParam, "UInt", 0xDCDCDC)
+		DllCall("SetBkColor", "Ptr", wParam, "UInt", 0x242424)
+		A_LastError := dcErr
+		return br
+		}
+	dcRes := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "Ptr", wParam, "Ptr", lParam, "Ptr")
+	A_LastError := dcErr
+	return dcRes
 	}
 
 ;The "Play for me" button: red "Play for me" off, green "PLAYING FOR ME" on (you asked, 2026-10-26)
@@ -1182,6 +1592,8 @@ DashOnExit(reason := "", code := "", *)
 	DashSavePlace()
 	if (DashMapShown && DashMapHwnd)
 		DashSaveWin(DashMapHwnd, "map")
+	;(the tab row's, the menu bar's and the lists' own drawing taken off before the windows go - DashLook)
+	DashSubclass()
 	}
 
 ;---- What goes in ----
@@ -1280,10 +1692,11 @@ DashLogLen()
 	return DllCall("SendMessage", "Ptr", DashCon, "UInt", 0x45F, "Ptr", gtl.Ptr, "Ptr", 0, "Ptr")  ; EM_GETTEXTLENGTHEX
 	}
 
-;The log box (a rich edit - an Edit can't colour its lines) set up: the dark background, Consolas 9, no word wrap
+;The log box (a rich edit - an Edit can't colour its lines) set up: the dark background (the Settings window's lists'
+;242424), Consolas 9, no word wrap
 DashLogInit()
 	{
-	DllCall("SendMessage", "Ptr", DashCon, "UInt", 0x443, "Ptr", 0, "Ptr", DashBGR("111317"))   ; EM_SETBKGNDCOLOR
+	DllCall("SendMessage", "Ptr", DashCon, "UInt", 0x443, "Ptr", 0, "Ptr", DashBGR("242424"))   ; EM_SETBKGNDCOLOR
 	cf := Buffer(116, 0)
 	NumPut("UInt", 116, cf, 0), NumPut("UInt", 0xE0000000, cf, 4)      ; CFM_SIZE | CFM_COLOR | CFM_FACE
 	NumPut("Int", 180, cf, 12), NumPut("UInt", DashBGR("DADADA"), cf, 20)
@@ -1347,22 +1760,22 @@ DashLogColorsWindow()
 	LogCol := Gui("+Owner" Dash.Hwnd " +ToolWindow", "Log colours"), LogColHwnd := LogCol.Hwnd
 	LogCol.OnEvent("Close", LogColGuiClose)
 	LogCol.OnEvent("Escape", LogColGuiEscape)
-	LogCol.BackColor := "1B1D22"
-	LogCol.SetFont("s9 w400 cF2F2F2", "Segoe UI")
+	;(the dashboard's look: its grey, its words, its title bar dark, its buttons drawn - DashLookOf)
+	LogCol.BackColor := "3C3C3C"
+	CfgDarkFrame(LogColHwnd)
+	LogCol.SetFont("s9 w400 cDCDCDC", "Segoe UI")
 	kinds := DashLogKinds(), colours := DashLogColors()
 	for i, k in kinds
 		{
 		y := 10 + (i - 1) * 28, col := colours[k[1]]
 		LogCol.Add("Progress", "x10 y" y " w22 h18 Background" col " Disabled vLogColSw" i)
 		LogCol.Add("Text", "x40 y" y " w270 h18 +0x200", k[2])
-		LogCol.SetFont("s9 w400 c000000", "Segoe UI")
 		LogCol.Add("Button", "x316 y" y " w76 h20 vLogColBtn" i, "Change...").OnEvent("Click", DashGLabel.Bind(DashLogColorPick, "Normal"))
-		LogCol.SetFont("s9 w400 cF2F2F2", "Segoe UI")
 		}
 	y := 16 + kinds.Length * 28
-	LogCol.SetFont("s9 w400 c000000", "Segoe UI")
 	LogCol.Add("Button", "x10 y" y " w110 h24", "Reset all").OnEvent("Click", DashGLabel.Bind(DashLogColorReset, "Normal"))
 	LogCol.Add("Button", "x292 y" y " w100 h24", "Close").OnEvent("Click", DashGLabel.Bind(DashLogColorClose, "Normal"))
+	DashLookOf(LogCol)
 	LogCol.Show("AutoSize")
 	}
 
@@ -1514,7 +1927,7 @@ DashHandSeen(answer)
 	now := FormatTime(, "HH:mm:ss")
 	;(v1: GuiControl on a window not made yet did nothing)
 	if (DashHwnd)
-		Dash["DashHandHead"].Text := "YOUR HAND " now " (" n " card" (n = 1 ? "" : "s") (notCards ? ", " notCards " not a card" : "") ")   white known   yellow new to it   grey can't cast"
+		Dash["DashHandHead"].Text := "Your hand " now " (" n " card" (n = 1 ? "" : "s") (notCards ? ", " notCards " not a card" : "") ")   white known   yellow new to it   grey can't cast"
 	DashSee("hand", text)
 	}
 
@@ -1635,7 +2048,7 @@ DashFoesSeen(answer, lethal, health, rnd)
 		}
 	lv.Opt("+Redraw")
 	now := FormatTime(, "HH:mm:ss")
-	Dash["DashFoeHead"].Text := "ENEMIES " now ", round " rnd " - " (foes = 0 ? "none named in the game's log"
+	Dash["DashFoeHead"].Text := "Enemies " now ", round " rnd " - " (foes = 0 ? "none named in the game's log"
 		: lethal = "" ? "your health not read: the chance they kill you not known" : V1Round(V1Mul(lethal, 100)) "% chance their hits kill you this round (your health " health ")")
 	if (!wasCrit)
 		Critical("Off")
@@ -1915,7 +2328,9 @@ DashMapMake()
 	MapGui := Gui("+Resize +MinSize320x240"), DashMapHwnd := MapGui.Hwnd
 	MapGui.OnEvent("Close", MapGuiClose)
 	MapGui.OnEvent("Size", MapGuiSize)
-	MapGui.BackColor := "1B1D22"
+	;(the dashboard's look: its grey, its title bar dark)
+	MapGui.BackColor := "3C3C3C"
+	CfgDarkFrame(DashMapHwnd)
 	MapGui.MarginX := 8, MapGui.MarginY := 8
 	DashMapPicH := MapGui.Add("Picture", "x8 y8 w624 h442 vDashMapPic").Hwnd
 	;(the key to the picture's lines, each in its line's colour - vision.py MAP_ROUTE, MAP_PATH, and the trail's
@@ -1924,7 +2339,7 @@ DashMapMake()
 	MapGui.Add("Text", "x8 y456 h16 c6EE7B7 vDashMapKeyRoute", "green: the route he's following")
 	MapGui.Add("Text", "x+16 yp h16 c8AB4F8 vDashMapKeyPath", "blue: the game's quest path")
 	MapGui.Add("Text", "x+16 yp h16 c9AA0A6 vDashMapKeyTrail", "faint: where he's been")
-	MapGui.SetFont("s9 w400 cDADADA", "Consolas")
+	MapGui.SetFont("s9 w400 cDCDCDC", "Consolas")
 	;(one line: cut with "..." when it's longer than the window is wide, not wrapped)
 	MapGui.Add("Text", "x8 y474 w624 h18 +0x400C vDashMapText", "Asking the vision helper for the map...")
 	}
@@ -2283,7 +2698,7 @@ DashFolder:
 DashFolder()
 	return
 
-;CPU and RAM in use, for the STATISTICS row: the bot (this script and its vision helper), the game, the whole PC.
+;CPU and RAM in use, for the Statistics row: the bot (this script and its vision helper), the game, the whole PC.
 ;CPU from the time each has used since the last look (all cores = 100%), RAM its working set (what Task Manager
 ;shows, about). Read-only process queries - nothing is changed
 DashUsage()
