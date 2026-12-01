@@ -548,6 +548,17 @@ RcLogLine(logLine)
 			RcLogMsg("(a game message, not a disconnect: `"" boxMsg "`")")
 			return
 			}
+		;(the game gone already - its log's last lines read after it closed: no box to click any more. It stays closed, for
+		;RcGone - started again with the saved login, asked first - and never a RECONNECT looked for on a screen with no game.
+		;A maintenance box still counts for RcGone. 2026-12-01 10:38: "disconnected due to inactivity" read just after the
+		;game closed, and RECONNECT looked for 40 s)
+		if (RcState = "gone" || !GameRunning())
+			{
+			if (RegExMatch(boxKey "|" boxMsg, "i)Shutdown|maintenance|try again later"))
+				RcMaintAt := RcMaintAt ? RcMaintAt : A_TickCount
+			RcLogMsg("(the game was disconnected before it closed: `"" boxMsg "`" - it's closed now, nothing to click)")
+			return
+			}
 		;A disconnect. Straight after one of our tries: that try failed, so wait longer this time
 		retry := (RcState = "wait" || RcState = "select" || RcState = "enter")
 		if (!retry && RcState != "box")

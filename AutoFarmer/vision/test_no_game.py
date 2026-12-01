@@ -70,6 +70,28 @@ class NoGame(unittest.TestCase):
         blank = blank[:blank.index('\n\t}\n')]
         self.assertIn('BotNoGame := ""', blank)
 
+    def test_a_closed_games_last_disconnect_not_a_box(self):
+        """2026-12-01 10:38: the game closed with "disconnected due to inactivity" as its log's last words - read just after
+        it went, they set the disconnect box's state and RECONNECT was looked for 40 s on a screen with no game. A disconnect
+        read with the game gone (state "gone", or no game running) is only noted - it stays closed for RcGone; a maintenance
+        box still counted for it - and it comes before anything the box sets"""
+        rc = read('Reconnect.ahk')
+        a = rc.index('\nRcLogLine(logLine)\n')
+        fn = code(rc[a:rc.index('\n\t}\n', a)])
+        gate = fn.find('if (RcState = "gone" || !GameRunning())')
+        self.assertGreaterEqual(gate, 0)
+        body = fn[gate:fn.index('return', gate)]
+        self.assertIn('RcMaintAt := RcMaintAt ? RcMaintAt : A_TickCount', body)
+        self.assertIn('RcLogMsg("(the game was disconnected before it closed:', body)
+        self.assertNotIn('RcSet(', body)
+        # (the disconnect's own steps after it: RcMsg is set in other branches too - the one after the gate is this one's)
+        for later in ('retry := (RcState = "wait"', 'RcMsg := boxMsg'):
+            self.assertGreater(fn.find(later, gate), gate, later)
+        for later in ('RcSet("box", "disconnected:', 'TrayTip("Disconnected: "'):
+            self.assertLess(gate, fn.index(later), later)
+        # (after the words are known to be a disconnect's - a game message isn't one, whatever's running)
+        self.assertLess(fn.index('(a game message, not a disconnect:'), gate)
+
     def test_dashboard_says_so(self):
         m = re.search(r'else if \(!BotOn\)\n[^\n]*\n\s*else if \(BotNoGame\)\s*doing := "Waiting for Wizard101 - it isn\'t running"',
                       self.dash)
